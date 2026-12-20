@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { PassThrough, Writable } from 'node:stream';
+import { after, before, describe, it } from 'node:test';
+import type { DiamindApp } from '../src/app.js';
+import { CancelledInputError, LinePrompt, TerminalPrompt } from '../src/cli/editor.js';
+import { createProgram } from '../src/cli/main.js';
+import { TerminalRenderer } from '../src/cli/render.js';
+import { executeTurn, getOrCreateSession } from '../src/cli/repl.js';
+import type { MessageRecord } from '../src/sessions/types.js';
+import {
+  ScriptedAdapter,
+  createProviderViaService,
+  createTempEnv,
+  createTestApp,
+  textResponse,
+  toolResponse,
+  type TempEnv,
+} from './helpers.js';
+
+class CollectStream extends Writable {
+  readonly chunks: string[] = [];
+
+  _write(chunk: Buffer, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void {
+    this.chunks.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
+    callback();
+  }
+
+  text(): string {
+    return this.chunks.join('');
+  }
+}
+
+function fakeMessage(content: string, id = 'm1'): MessageRecord {
+  return {
+    id,
+    sessionId: 's1',
+    role: 'assistant',
+    content,
+    toolCalls: null,
+    toolCallId: null,
+    name: null,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+describe('terminal prompt', () => {
+  it('reads a line with editing and history', async () => {
+    const input = new PassThrough();
+    const output = new CollectStream();
+    const editor = new TerminalPrompt(input, output);
+    editor.start();
+    try {
+      const first = editor.question('› ');
+      input.write('ab\x7fc\r');
+      assert.equal(await first, 'ac');
+
+      const second = editor.question('› ');
+      input.write('\x1b[A\r');
+      assert.equal(await second, 'ac');
+    } finally {
+      editor.stop();
+    }
+  });
+
+  it('masks secrets and rejects on Ctrl+C', async () => {
+    const input = new PassThrough();
+    const output = new CollectStream();
+    const editor = new TerminalPrompt(input, output);
+    editor.start();
+    try {
+      const secretPromise = editor.secret('key: ');
+      input.write('segredo\r');
+      assert.equal(await secretPromise, 'segredo');
+      assert.equal(output.text().includes('segredo'), false);
+      assert.equal(output.text().includes('*******'), true);
+
+      const cancelled = editor.question('› ');
+      const assertion = assert.rejects(cancelled, CancelledInputError);
+      input.write('\x03');
+      await assertion;
+    } finally {
+      editor.stop();
+    }
+  });
+
+  it('LinePrompt reads piped lines', async () => {
+    const input = new PassThrough();
+    const output = new CollectStream();
+    const lines = new LinePrompt(input, output);
+    const promise = lines.question('› ');
+    input.write('via pipe\n');
+    assert.equal(await promise, 'via pipe');
+    lines.close();
+    input.end();
+  });
+});
+
+describe('terminal renderer', () => {
+  it('streams assistant text once and reports tools on the status stream', () => {
+    const out = new CollectStream();
+    const err = new CollectStream();
+    const renderer = new TerminalRenderer({ output: out, statusOutput: err, color: false });
+
+    renderer.handle({ type: 'status', status: 'thinking', label: 'Pensando…' });
+    renderer.handle({ type: 'assistant_started', messageId: 'm1', iteration: 1 });
+    renderer.handle({ type: 'assistant_delta', messageId: 'm1', delta: 'Olá' });
+    renderer.handle({ type: 'assistant_completed', message: fakeMessage('Olá') });
+    renderer.handle({
+      type: 'tool_started',
+      toolCallId: 'c1',
+      executionId: 'e1',
+      name: 'filesystem.read',
+      action: 'read',
+      title: 'Lendo a.txt',
+      argumentsPreview: '{}',
+    });
+    renderer.handle({
+      type: 'tool_completed',
+      toolCallId: 'c1',
+      executionId: 'e1',
+      name: 'filesystem.read',
+      ok: true,
+      result: { ok: true, bytes: 12 },
+      durationMs: 5,
+    });
+    renderer.handle({ type: 'run_completed', runId: 'r1', messageId: 'm1', iterations: 2 });
+    renderer.dispose();
+
+    assert.equal(out.text(), 'Olá\n');
+    assert.match(err.text(), /Lendo a\.txt/);
+    assert.match(err.text(), /filesystem\.read — 12 B/);
+    assert.match(err.text(), /Concluído/);
+  });
+
+  it('prints non-streamed final content', () => {
+    const out = new CollectStream();
+    const err = new CollectStream();
+    const renderer = new TerminalRenderer({ output: out, statusOutput: err, color: false });
+    renderer.handle({ type: 'assistant_completed', message: fakeMessage('resposta final', 'm2') });
+    renderer.dispose();
+    assert.equal(out.text(), 'resposta final\n');
+    assert.equal(err.text(), '');
+  });
+});
+
+describe('cli program', () => {
+  it('exposes provider/model/session flags in help', () => {
+    const program = createProgram('0.1.0', async () => 0);
+    const help = program.helpInformation();
+    assert.match(help, /--provider/);
+    assert.match(help, /--model/);
+    assert.match(help, /--session/);
+    assert.match(help, /--version/);
+    assert.match(help, /Usage: diamind/);
+  });
+});
+
+describe('cli turn', () => {
+  let env: TempEnv;
+  let app: DiamindApp;
+  let demoRoot: string;
+
+  before(async () => {
+    env = await createTempEnv();
+    app = await createTestApp(env);
+    demoRoot = await app.workspacePolicy.authorize('demo');
+    await fs.writeFile(path.join(demoRoot, 'notes.txt'), 'first line\nsecond line\n', 'utf8');
+  });
+
+  after(async () => {
+    await app.close().catch(() => undefined);
+    await env.cleanup();
+  });
+
+  it('reuses the latest session for a workspace unless forced new', () => {
+    const first = getOrCreateSession(app, demoRoot);
+    const again = getOrCreateSession(app, demoRoot);
+    assert.equal(again.id, first.id);
+    const fresh = getOrCreateSession(app, demoRoot, undefined, true);
+    assert.notEqual(fresh.id, first.id);
+  });
+
+  it('executeTurn drives the agent and renders to terminal streams', async () => {
+    const adapter = new ScriptedAdapter([
+      toolResponse('filesystem.read', { path: 'notes.txt' }),
+      textResponse('Li o arquivo com sucesso.'),
+    ]);
+    adapter.registerOn(app);
+    await createProviderViaService(app);
+
+    const session = getOrCreateSession(app, demoRoot, undefined, true);
+    const out = new CollectStream();
+    const err = new CollectStream();
+    const renderer = new TerminalRenderer({ output: out, statusOutput: err, color: false });
+
+    const outcome = await executeTurn({
+      app,
+      sessionId: session.id,
+      content: 'Leia notes.txt',
+      renderer,
+    });
+    renderer.dispose();
+
+    assert.equal(outcome, 'completed');
+    assert.equal(out.text().includes('Li o arquivo com sucesso.'), true);
+    assert.match(err.text(), /filesystem\.read/);
+    const messages = app.sessionService.getMessages(session.id);
+    assert.equal(messages[messages.length - 1].content, 'Li o arquivo com sucesso.');
+  });
+});

@@ -11,7 +11,7 @@ export interface GenerationOptions {
   extra?: Record<string, unknown>;
 }
 
-/** Configuração resolvida (com segredo) usada pelos adaptadores. Nunca vai para o frontend. */
+/** Configuração resolvida (com segredo) usada pelos adaptadores. Nunca é exposta pela apresentação. */
 export interface ResolvedProviderConfig {
   id?: string;
   name: string;

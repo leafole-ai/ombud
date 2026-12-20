@@ -4,13 +4,10 @@ export type TerminalMode = 'auto' | 'docker' | 'host' | 'disabled';
 
 export interface AppConfig {
   version: string;
-  host: string;
-  port: number;
   dataDir: string;
   dbPath: string;
   secretKeyPath: string;
   workspacesRoot: string;
-  frontendDist: string;
   maxIterations: number;
   maxContextChars: number;
   providerTimeoutMs: number;
@@ -24,7 +21,6 @@ export interface AppConfig {
   allowedCommands: string[];
   dockerImage: string;
   dockerNetwork: 'none' | 'bridge';
-  maxBodyBytes: number;
 }
 
 export const DEFAULT_ALLOWED_COMMANDS = [
@@ -66,13 +62,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = p
 
   return {
     version: '0.1.0',
-    host: env.DIAMIND_HOST?.trim() || '127.0.0.1',
-    port: intFromEnv(env.DIAMIND_PORT, 4317, 1, 65535),
     dataDir,
     dbPath: path.join(dataDir, 'diamind.db'),
     secretKeyPath: path.join(dataDir, '.diamind.key'),
     workspacesRoot,
-    frontendDist: path.resolve(cwd, 'frontend', 'dist'),
     maxIterations: intFromEnv(env.DIAMIND_MAX_ITERATIONS, 12, 1, 50),
     maxContextChars: intFromEnv(env.DIAMIND_MAX_CONTEXT_CHARS, 180_000, 4_000, 2_000_000),
     providerTimeoutMs: intFromEnv(env.DIAMIND_PROVIDER_TIMEOUT_MS, 180_000, 5_000, 1_800_000),
@@ -86,6 +79,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = p
     allowedCommands: allowedCommands.length > 0 ? allowedCommands : [...DEFAULT_ALLOWED_COMMANDS],
     dockerImage: env.DIAMIND_DOCKER_IMAGE?.trim() || 'node:24-alpine',
     dockerNetwork: (env.DIAMIND_DOCKER_NETWORK?.trim().toLowerCase() === 'bridge' ? 'bridge' : 'none'),
-    maxBodyBytes: 4_000_000,
   };
 }

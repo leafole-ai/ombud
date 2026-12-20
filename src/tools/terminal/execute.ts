@@ -13,7 +13,7 @@ const schema = z.object({
 export const terminalExecuteTool: ToolDefinition<typeof schema> = {
   name: 'terminal.execute',
   description:
-    'Runs one authorized development command inside the workspace (allowlist configured by the server: node, npm, npx, pnpm, yarn, tsc, vitest, jest, eslint, prettier, git read-only). No shell: pipes, chaining, redirection, command substitution, absolute paths, "..", and destructive commands are blocked. Environment variables are sanitized. Returns executionId, exit code, stdout and stderr; a non-zero exit code is a valid result, not a tool failure.',
+    'Runs one authorized development command inside the workspace (allowlist configured by the user: node, npm, npx, pnpm, yarn, tsc, vitest, jest, eslint, prettier, git read-only). No shell: pipes, chaining, redirection, command substitution, absolute paths, "..", and destructive commands are blocked. Environment variables are sanitized. Returns executionId, exit code, stdout and stderr; a non-zero exit code is a valid result, not a tool failure.',
   action: 'execute',
   schema,
   timeoutMs: 310_000,

@@ -13,7 +13,7 @@ const AAD = Buffer.from('diamind:provider-api-key:v1', 'utf8');
  *
  * As chaves são cifradas com AES-256-GCM usando uma chave mestra aleatória
  * mantida em `data/.diamind.key` (permissão 0600 em POSIX). Isso evita texto
- * puro no SQLite, no frontend, em URLs e em logs. Limitação importante: a
+ * puro no SQLite, na saída da CLI, em URLs e em logs. Limitação importante: a
  * chave mestra fica no mesmo host; quem tiver acesso irrestrito ao sistema de
  * arquivos do usuário e ao processo consegue decifrar os valores. Para
  * proteção equivalente a um cofre de sistema operacional seria necessário

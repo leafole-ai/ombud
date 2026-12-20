@@ -192,6 +192,23 @@ function rowToConfig(row: ProviderRow, apiKey: string | undefined): ResolvedProv
 }
 
 /**
+ * Localiza um provedor por ID exato, nome exato (sem diferenciar caixa) ou
+ * prefixo único de ID/nome. Usado por `--provider` e pelos comandos da CLI.
+ */
+export function findProvider(providers: PublicProvider[], query: string): PublicProvider | undefined {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return undefined;
+  const byId = providers.find((provider) => provider.id.toLowerCase() === normalized);
+  if (byId) return byId;
+  const byName = providers.find((provider) => provider.name.toLowerCase() === normalized);
+  if (byName) return byName;
+  const byPrefix = providers.filter(
+    (provider) => provider.id.toLowerCase().startsWith(normalized) || provider.name.toLowerCase().startsWith(normalized),
+  );
+  return byPrefix.length === 1 ? byPrefix[0] : undefined;
+}
+
+/**
  * Gerencia provedores cadastrados, segredos e seleção do provedor ativo.
  * A API key nunca sai do backend em texto puro: é cifrada no SQLite e o
  * objeto público expõe apenas `hasApiKey`.
@@ -290,7 +307,7 @@ export class ProviderService {
 
   getResolved(id?: string): ResolvedProviderConfig {
     const targetId = id ?? this.getActiveProviderId();
-    if (!targetId) throw new AppError('NO_ACTIVE_PROVIDER', 'Nenhum provedor de IA configurado. Abra Configurações → Provedores para adicionar um.');
+    if (!targetId) throw new AppError('NO_ACTIVE_PROVIDER', 'Nenhum provedor de IA configurado. Na sessão interativa, use /provider add para cadastrar um provedor.');
     const row = this.requireRow(targetId);
     let apiKey: string | undefined;
     if (row.api_key_enc) {

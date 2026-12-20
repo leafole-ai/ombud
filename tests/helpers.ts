@@ -9,6 +9,7 @@ import type {
   ChatResponse,
   ProviderAdapter,
   ProviderTestResult,
+  ResolvedProviderConfig,
 } from '../src/providers/types/index.js';
 import { WorkspaceFS } from '../src/security/workspace.js';
 import type { ToolContext } from '../src/tools/types.js';
@@ -126,14 +127,15 @@ type ScriptStep =
 export class ScriptedAdapter implements ProviderAdapter {
   readonly protocol = 'scripted';
   readonly calls: ChatRequest[] = [];
+  readonly configs: ResolvedProviderConfig[] = [];
   private index = 0;
 
   constructor(private readonly script: ScriptStep[]) {
     if (script.length === 0) throw new Error('ScriptedAdapter precisa de pelo menos um passo.');
   }
 
-  async chat(_config: unknown, request: ChatRequest): Promise<ChatResponse> {
-    void _config;
+  async chat(config: ResolvedProviderConfig, request: ChatRequest): Promise<ChatResponse> {
+    this.configs.push(config);
     this.calls.push(request);
     const step = this.script[Math.min(this.index, this.script.length - 1)];
     this.index += 1;

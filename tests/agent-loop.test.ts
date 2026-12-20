@@ -205,6 +205,22 @@ describe('agent loop', () => {
     assert.equal(app.runStore.listRuns(session.id)[0].status, 'cancelled');
   });
 
+  it('applies model overrides without changing the stored provider', async () => {
+    const adapter = new ScriptedAdapter([textResponse('ok com override')]);
+    adapter.registerOn(app);
+    await createProviderViaService(app);
+    app.agentService.setProviderOverrides({ modelId: 'override-model' });
+    try {
+      const workspacePath = await app.workspacePolicy.authorize('demo');
+      const session = app.sessionService.create({ workspacePath });
+      await app.agentService.run({ sessionId: session.id, userContent: 'Olá', emit: () => undefined });
+      assert.equal(adapter.configs[0]?.modelId, 'override-model');
+      assert.equal(app.providerService.getResolved().modelId, 'fake-model');
+    } finally {
+      app.agentService.setProviderOverrides({ modelId: null });
+    }
+  });
+
   it('rejects running twice in the same session', async () => {
     const adapter = new ScriptedAdapter([
       async (request: ChatRequest) =>

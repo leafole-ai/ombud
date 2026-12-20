@@ -38,6 +38,8 @@ export interface AgentServiceDeps {
   workspacePolicy: WorkspacePolicy;
   terminal: TerminalExecutor;
   logger?: AgentLogger;
+  providerIdOverride?: string;
+  modelIdOverride?: string;
 }
 
 export interface RunnableInfo {
@@ -159,9 +161,31 @@ function statusForToolAction(action: ToolExecutionOutcome['action']): AgentStatu
 export class AgentService {
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly logger: AgentLogger;
+  private providerIdOverride: string | undefined;
+  private modelIdOverride: string | undefined;
 
   constructor(private readonly deps: AgentServiceDeps) {
     this.logger = deps.logger ?? silentLogger;
+    this.providerIdOverride = deps.providerIdOverride;
+    this.modelIdOverride = deps.modelIdOverride;
+  }
+
+  /**
+   * Overrides por invocação (CLI `--provider`/`--model` e comandos `/provider`
+   * e `/model`): não alteram o provedor persistido como ativo. Passe `null`
+   * para limpar um override.
+   */
+  setProviderOverrides(patch: { providerId?: string | null; modelId?: string | null }): void {
+    if (Object.prototype.hasOwnProperty.call(patch, 'providerId')) {
+      this.providerIdOverride = patch.providerId ?? undefined;
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'modelId')) {
+      this.modelIdOverride = patch.modelId ?? undefined;
+    }
+  }
+
+  getProviderOverrides(): { providerId?: string; modelId?: string } {
+    return { providerId: this.providerIdOverride, modelId: this.modelIdOverride };
   }
 
   /** Valida se a sessão pode executar agora (workspace autorizado + provedor ativo). */
@@ -176,7 +200,8 @@ export class AgentService {
         'O workspace associado a esta conversa não está mais autorizado. Crie uma nova conversa em um workspace permitido.',
       );
     }
-    const provider = this.deps.providers.getResolved();
+    const resolvedProvider = this.deps.providers.getResolved(this.providerIdOverride);
+    const provider = this.modelIdOverride ? { ...resolvedProvider, modelId: this.modelIdOverride } : resolvedProvider;
     return { session, workspaceRoot, provider };
   }
 

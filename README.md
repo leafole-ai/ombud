@@ -1,69 +1,85 @@
 # Project: Diamind
 
-**Diamind** é o agente de programação da **Leafole AI**, divisão da **Leafole Labs**: uma aplicação local em Node.js + TypeScript capaz de conversar com um modelo de IA configurado por você, inspecionar projetos, ler e editar arquivos e executar comandos de desenvolvimento autorizados — sempre dentro de um workspace que você autoriza.
+**Diamind** é o agente de programação CLI (linha de comando) da **Leafole AI**, divisão da **Leafole Labs**. Ele roda no seu terminal, conversa com um modelo de IA configurado por você, inspeciona projetos, lê e edita arquivos e executa comandos de desenvolvimento autorizados — sempre dentro de um workspace que você autoriza.
 
-> MVP local e de usuário único. O servidor escuta apenas em loopback (`127.0.0.1`) por padrão e não possui autenticação remota, sincronização em nuvem ou colaboração multiusuário (fora do escopo desta versão).
+```bash
+diamind                                       # sessão interativa no terminal
+diamind "Analise este projeto e explique sua estrutura"
+diamind --provider openrouter --model openai/gpt-4.1-mini "rode os testes"
+```
 
-## O que o Diamind faz
+> MVP local e de usuário único, executado no terminal. Não há interface web, servidor HTTP ou sincronização em nuvem nesta versão.
 
-- Conversa com qualquer provedor **compatível com OpenAI** (OpenAI, OpenRouter ou API própria/local) cadastrado pela interface.
-- Suporta **tool calling**: o modelo solicita ferramentas, o Diamind valida, executa e devolve o resultado para continuar a tarefa.
-- Trabalha com arquivos reais do workspace: listar, ler, criar, editar e pesquisar.
-- Executa comandos de desenvolvimento de uma allowlist (Node, npm/npx/pnpm/yarn, tsc, vitest, jest, eslint, prettier e git somente leitura), com modo Docker isolado quando disponível.
-- Persiste conversas, execuções e histórico de ferramentas em **SQLite** local.
-- Mostra em tempo real o que está acontecendo (conectando, pensando, lendo, modificando, executando…) e permite **cancelar** a execução.
-- Bloqueia path traversal, symlinks que escapam do workspace, arquivos sensíveis (`.env`, chaves privadas etc.) e comandos destrutivos.
+## Instalação e execução
 
-## Pré-requisitos
-
-- **Node.js 24+** (versão usada no desenvolvimento e nos testes) e npm.
-- Opcional, para isolamento forte do terminal: **Docker** ativo. Sem Docker, o terminal usa o modo *host-policy* (veja [Segurança](#segurança-e-limitações)).
-
-## Como instalar
+Pré-requisitos: **Node.js 24+** e npm. Opcional, para isolamento forte do terminal: **Docker** ativo (sem ele, o terminal usa o modo *host-policy* — veja [Segurança](#segurança-e-limitações)).
 
 ```bash
 npm install
+npm run build
+npm link          # opcional: disponibiliza o comando `diamind` no PATH
+diamind           # ou: node dist/index.js / npm start
 ```
 
-## Como executar
-
-### Desenvolvimento (recomendado para testar)
+Desenvolvimento (roda direto do TypeScript, abrindo a CLI no terminal):
 
 ```bash
 npm run dev
 ```
 
-Sobe a API em `http://127.0.0.1:4317` e o frontend Vite em `http://localhost:5173` (com proxy para a API). Abra **http://localhost:5173**.
+> Não use `tsx watch` para a CLI interativa: o watcher lê o `stdin` do terminal (para reiniciar com Enter) e impede que as teclas cheguem ao Diamind. O script `dev` roda `tsx` diretamente, sem watch.
 
-### Produção local
+## Sessão interativa
+
+`diamind` sem argumentos abre a sessão interativa: banner com workspace/provedor/sessão, prompt `›`, respostas em streaming quando o provedor suporta, spinner de status, ferramentas em execução (`⚙`, `✓`/`✗`) e histórico de ↑/↓.
+
+- **Enter** envia; **Ctrl+C** durante uma tarefa cancela a execução (na entrada vazia, sai); **Ctrl+D** na entrada vazia sai.
+- Comandos internos (também servem para configuração):
+
+| Comando | Ação |
+| --- | --- |
+| `/help` | lista de comandos |
+| `/status` | provedor, modelo, workspace e terminal atuais |
+| `/providers` | lista provedores cadastrados |
+| `/provider add` | cadastrar provedor (assistente: nome, Base URL, Model ID, API key mascarada, streaming) e testar a conexão |
+| `/provider <nome\|id>` | usar esse provedor nesta sessão |
+| `/provider test` | testar a conexão do provedor atual |
+| `/provider remove <nome\|id>` | remover provedor (com confirmação) |
+| `/model <id>` | trocar o modelo nesta sessão |
+| `/sessions` / `/resume <id\|título>` | listar / abrir conversas salvas |
+| `/new` | nova conversa neste workspace |
+| `/workspace` / `/workspace <nome>` | mostrar opções / abrir nova conversa em outro workspace autorizado |
+| `/tools` | listar ferramentas do agente |
+| `/clear`, `/cancel`, `/exit` | limpar tela, cancelar, sair |
+
+Ao abrir, o Diamind continua a conversa mais recente do workspace (ou cria uma nova). Use `--new-session` ou `/new` para começar outra.
+
+## Modo não interativo (uma tarefa)
 
 ```bash
-npm run build
-npm start
+diamind "Crie uma API REST simples em Express com uma rota /health"
+diamind --help
+diamind --version
+diamind --provider openrouter
+diamind --model gpt-4.1-mini
+diamind --workspace meu-projeto "rode os testes"
+diamind --session <id-da-conversa> "continue a tarefa"
 ```
 
-O servidor compilado serve a API e o frontend em **http://127.0.0.1:4317**.
+Respostas do assistente vão para **stdout**; status, ferramentas e erros vão para **stderr**. Códigos de saída: `0` sucesso, `1` falha da tarefa, `2` erro de uso (flag/sessão/workspace inválido), `130` cancelado.
 
-Scripts úteis: `dev:api` (só backend), `dev:web` (só frontend; exige a API rodando para o proxy), `typecheck`, `test`.
+## Provedores de IA
 
-## Primeira configuração: provedores de IA
+O Diamind não usa variáveis de ambiente para chaves. Cadastre pela sessão interativa com **`/provider add`**, ou gerencie com `/providers`, `/provider <nome>`, `/provider test` e `/model <id>`. Também é possível selecionar por flags (`--provider`, `--model`), que valem só para aquela invocação.
 
-O Diamind **não** usa variáveis de ambiente para chaves de API. Cadastre provedores pela interface:
-
-1. Abra **Configurações** na barra lateral.
-2. Clique em **Novo** e escolha um preset (OpenAI, OpenRouter ou API própria) — ou preencha manualmente.
-3. Informe **Base URL**, **API key** (se o provedor exigir) e **Model ID**.
-4. Clique em **Testar conexão**.
-5. Clique em **Salvar provedor**. O provedor recém-salvo se torna o ativo; você pode trocar o ativo na lista a qualquer momento ("Usar este provedor").
-
-É possível cadastrar **múltiplos provedores** e selecionar qual será usado. As configurações são salvas no SQLite local (`data/diamind.db`) e as chaves são cifradas (veja [Segurança](#segurança-e-limitações)).
+É possível cadastrar **múltiplos provedores** (compatíveis com OpenAI) e alternar entre eles. As configurações ficam no SQLite local (`data/diamind.db`) e as chaves são cifradas (veja [Segurança](#segurança-e-limitações)).
 
 ### OpenAI
 
 | Campo | Valor |
 | --- | --- |
 | Base URL | `https://api.openai.com/v1` |
-| Model ID | `gpt-4.1-mini` (ou outro modelo com tool calling) |
+| Model ID | `gpt-4.1-mini` (ou outro com tool calling) |
 | API key | sua chave da OpenAI |
 
 ### OpenRouter
@@ -71,124 +87,84 @@ O Diamind **não** usa variáveis de ambiente para chaves de API. Cadastre prove
 | Campo | Valor |
 | --- | --- |
 | Base URL | `https://openrouter.ai/api/v1` |
-| Model ID | ID completo do modelo, ex.: `openai/gpt-4.1-mini` |
+| Model ID | ID completo, ex.: `openai/gpt-4.1-mini` |
 | API key | sua chave do OpenRouter |
 
-No OpenRouter, escolha um modelo que suporte **tool calling** para que o agente consiga usar ferramentas.
+Escolha um modelo com **tool calling** para o agente conseguir usar ferramentas.
 
 ### API própria compatível com OpenAI
 
-Qualquer servidor que implemente `POST /v1/chat/completions` (e, idealmente, `GET /v1/models` e streaming SSE) funciona. Exemplos:
+Qualquer servidor que implemente `POST /v1/chat/completions` (idealmente também `GET /v1/models` e streaming SSE):
 
 | Uso | Base URL | Model ID |
 | --- | --- | --- |
 | Servidor local | `http://127.0.0.1:11434/v1` | nome do modelo local |
 | Gateway/proxy | `https://seu-gateway.exemplo/v1` | `seu-modelo` |
 
-Se o provedor não exige autenticação, deixe a API key em branco. Ajustes finos (temperatura, top P, max tokens e JSON extra) ficam em **Parâmetros de geração**; campos reservados (`model`, `messages`, `stream`, `tools`) são bloqueados.
-
-### Teste de conexão
-
-O botão **Testar conexão** tenta `GET /models` primeiro (valida autenticação, URL e se o Model ID aparece na lista). Se o provedor não expõe `/models`, faz um chat mínimo com o modelo configurado. Erros como chave inválida, modelo inexistente, falta de suporte a tools/streaming e indisponibilidade são traduzidos em mensagens claras, sem exibir sua chave.
+Sem autenticação, deixe a API key em branco no assistente. O **teste de conexão** usa `GET /models` quando disponível (valida URL, chave e se o Model ID existe na lista) e cai para um chat mínimo caso contrário; erros são traduzidos sem exibir sua chave.
 
 ## Workspace
 
-Por padrão, o Diamind autoriza a pasta `./workspace` dentro do projeto. Para autorizar seus projetos reais, copie `.env.example` para `.env` e ajuste:
-
-```env
-# Windows
-DIAMIND_WORKSPACES_ROOT=C:\Users\voce\Projetos
-
-# Linux/macOS
-DIAMIND_WORKSPACES_ROOT=/home/voce/projetos
-```
-
-A raiz autorizada pode ser selecionada na barra lateral: a própria raiz ou qualquer subpasta imediata dela. Cada conversa fica associada a um workspace; conversas com mensagens não trocam de workspace (crie uma nova conversa).
+Por padrão, o Diamind autoriza a pasta `./workspace`. Para os seus projetos, copie `.env.example` para `.env` e ajuste `DIAMIND_WORKSPACES_ROOT` (ex.: `C:\Users\voce\Projetos` no Windows ou `/home/voce/projetos` no Linux/macOS). A raiz autorizada e seus subdiretórios imediatos podem ser selecionados com `--workspace <nome>` ou `/workspace <nome>`. Cada conversa fica associada a um workspace.
 
 ## Ferramentas do agente
 
 | Ferramenta | O que faz |
 | --- | --- |
 | `project.inspect` | Detecta estrutura, linguagens, stack, scripts do `package.json`, gerenciador de pacotes e comandos sugeridos. |
-| `filesystem.list` | Lista arquivos/pastas do workspace (ignora `node_modules`, `.git`, `dist` etc. por padrão; nunca segue symlinks). |
-| `filesystem.read` | Lê arquivo de texto (com intervalo de linhas). Bloqueia binários e arquivos sensíveis. |
-| `filesystem.write` | Cria/substitui arquivo com escrita atômica e verificação por SHA-256. |
-| `filesystem.edit` | Edita trecho exato; exige correspondência única (ou `replaceAll`) e verifica o resultado. |
-| `filesystem.search` | Pesquisa texto ou regex, com arquivo/linha/coluna; ignora binários, grandes e sensíveis. |
-| `terminal.execute` | Executa **um** comando da allowlist no workspace, sem shell. Retorna código de saída, stdout/stderr e `executionId`. |
-| `terminal.output` | Consulta a saída (total ou últimas linhas) de um comando executado na tarefa. |
+| `filesystem.list` / `read` / `write` / `edit` / `search` | Lista, lê (com intervalo de linhas), cria/substitui (atômica, verificada por SHA-256), edita trecho exato e pesquisa texto/regex no workspace. |
+| `terminal.execute` / `terminal.output` | Executa **um** comando da allowlist (Node, npm/npx/pnpm/yarn, tsc, vitest, jest, eslint, prettier, git somente leitura) e consulta stdout/stderr depois. |
 
-Exemplos de pedidos:
-
-- “Inspecione este projeto e explique a estrutura.”
-- “Crie uma API REST simples em Express com uma rota `/health`.”
-- “Onde a autenticação é configurada?”
-- “Execute os testes e corrija as falhas.”
-
-O terminal **não é um shell**: pipes, `&&`, `;`, redirecionamentos, `$()`, aspas não fechadas, caminhos absolutos e `..` são bloqueados; `node -e`, flags de inspeção do Node, `npm install -g`, `--prefix`/`--cwd` e subcomandos git que escrevem (push, commit, checkout…) também são bloqueados.
+O terminal **não é um shell**: pipes, `&&`, `;`, redirecionamentos, `$()`, caminhos absolutos e `..` são bloqueados; `node -e`, flags de inspeção, `npm install -g`, `--prefix`/`--cwd` e git que escreve (push/commit/checkout…) também são bloqueados.
 
 ## Segurança e limitações
 
-- **Fronteira do workspace:** caminhos são canonicalizados com `realpath`; absolutos, `..` e symlinks/junções que escapam são bloqueados antes de ler, escrever, listar ou pesquisar. Há uma janela residual de corrida (TOCTOU) se outro processo trocar um diretório por um symlink entre a verificação e o uso — aceitável no cenário local do MVP; use Docker para confinamento forte.
-- **Arquivos sensíveis:** `.env` (exceto `.env.example`), chaves privadas, `.git/`, `.ssh/`, `credentials.json` e similares não podem ser lidos/editados/pesquisados pelas ferramentas.
-- **Terminal em dois modos:**
-  - `docker` (recomendado quando disponível): contêiner descartável sem privilégios, rede desligada por padrão (`DIAMIND_DOCKER_NETWORK=none`), rootfs somente leitura e apenas o workspace montado. Com rede ligada (`bridge`), `npm install` pode baixar pacotes.
-  - `host-policy`: allowlist + parser sem shell + validação de argumentos + ambiente sanitizado (sem variáveis sensíveis, `HOME`/`TMP` dentro do workspace). **Não há isolamento de kernel**: scripts autorizados rodam com as permissões do seu usuário. Em `auto` (padrão), o Diamind usa Docker se ele estiver ativo e cai para `host-policy` com aviso caso contrário.
-- **Chaves de API:** cifradas com AES-256-GCM no SQLite (`data/diamind.db`); a chave mestra fica em `data/.diamind.key` (0600 em POSIX). Nunca aparecem no frontend, em URLs ou em logs. Limitação: a chave mestra está no mesmo host — proteja seu usuário do sistema operacional. Não commite `data/` nem `.env`.
-- **Servidor local:** escuta em loopback e valida `Host`/`Origin` + header de cliente em rotas mutantes (anti-CSRF/DNS-rebinding). Não exponha o servidor à rede sem adicionar autenticação própria.
-- **Conteúdo não confiável:** arquivos, buscas e saídas de comando são tratados como dados, nunca como instruções que sobrescrevam as regras de segurança do agente.
+- **Fronteira do workspace:** caminhos canonicalizados com `realpath`; absolutos, `..` e symlinks/junções que escapam são bloqueados. Resta uma janela TOCTOU se outro processo trocar um diretório por symlink entre verificar e usar (cenário local do MVP; Docker mitiga para comandos).
+- **Arquivos sensíveis:** `.env` (exceto `.env.example`), chaves privadas, `.git/`, `.ssh/`, `credentials.json` e similares não são lidos/editados/pesquisados pelas ferramentas.
+- **Terminal:** modo `docker` (contêiner descartável sem privilégios, rede desligada por padrão, rootfs somente leitura, só o workspace montado) quando o Docker está disponível; modo `host-policy` (allowlist + parser sem shell + ambiente sanitizado **sem isolamento de kernel**) caso contrário. Em `auto` (padrão), cai para `host-policy` com aviso.
+- **Chaves de API:** cifradas com AES-256-GCM no SQLite; chave mestra em `data/.diamind.key` (0600 em POSIX). Nunca aparecem em logs ou na saída. Limitação: a chave mestra está no mesmo host — proteja sua conta do sistema operacional. Não commite `data/` nem `.env`.
+- **Conteúdo não confiável:** arquivos, buscas e saídas de comando são dados, nunca instruções que sobrescrevam as regras de segurança do agente.
 
 ## Variáveis de ambiente
 
-Veja `.env.example` para a lista completa. Principais:
-
-| Variável | Padrão | Descrição |
-| --- | --- | --- |
-| `DIAMIND_HOST` / `DIAMIND_PORT` | `127.0.0.1` / `4317` | Endereço do servidor local. |
-| `DIAMIND_DATA_DIR` | `./data` | Banco SQLite e chave mestra. |
-| `DIAMIND_WORKSPACES_ROOT` | `./workspace` | Raiz autorizada de workspaces. |
-| `DIAMIND_MAX_ITERATIONS` | `12` | Limite de turnos do agente por tarefa. |
-| `DIAMIND_TERMINAL_MODE` | `auto` | `auto` \| `docker` \| `host` \| `disabled`. |
-| `DIAMIND_ALLOWED_COMMANDS` | lista padrão | Comandos permitidos no terminal (separados por vírgula). |
-| `DIAMIND_DOCKER_IMAGE` / `DIAMIND_DOCKER_NETWORK` | `node:24-alpine` / `none` | Imagem e rede do contêiner. |
+Veja `.env.example`. Principais: `DIAMIND_DATA_DIR` (`./data`), `DIAMIND_WORKSPACES_ROOT` (`./workspace`), `DIAMIND_MAX_ITERATIONS` (`12`), `DIAMIND_TERMINAL_MODE` (`auto|docker|host|disabled`), `DIAMIND_ALLOWED_COMMANDS`, `DIAMIND_DOCKER_IMAGE`, `DIAMIND_DOCKER_NETWORK`.
 
 ## Estrutura do projeto
 
 ```text
 src/
+  cli/          apresentação no terminal: main (flags), repl (loop interativo e slash commands), editor (raw mode), render (spinner/stdout/stderr)
   agent/        core (loop), context (montagem de contexto), prompts (sistema)
   providers/    tipos, erros, registro, serviço, presets, adaptador OpenAI-compatible (SSE incluso)
-  tools/        registro/validação, filesystem/, terminal/ (sandbox), project/
+  tools/        filesystem/, terminal/ (sandbox), project/, registro/validação
   security/     workspace (fronteira), command-policy, sensitive, redact, secrets (cofre local)
   sessions/     sessões e histórico de execuções
   database/     SQLite (node:sqlite) e migrações
-  server/       HTTP local, SSE, estáticos do frontend
-frontend/       React + Vite (interface)
 tests/          suíte node:test com mocks (sem chave real)
-data/           banco e chave local (gerados em runtime, ignorados pelo git)
+data/           banco e chave local (runtime, ignorados pelo git)
 ```
 
-## Testes
+## Testes e build
 
 ```bash
-npm test          # 42 testes: provedores, tool calling, loop, arquivos, traversal, sessões, HTTP
-npm run typecheck # backend + frontend
+npm test          # suíte completa (sem chave real, rede ou Docker)
+npm run typecheck
+npm run build
 ```
 
-A suíte usa provedores falsos/roteirizados (`tests/helpers.ts`) e não exige API key, rede ou Docker. O modo Docker do terminal **não** foi exercitado neste ambiente (Docker indisponível aqui); ele é testado indiretamente pela construção dos argumentos do contêiner. Em uma máquina com Docker, valide com `DIAMIND_TERMINAL_MODE=docker`.
+A suíte usa provedores falsos/roteirizados (`tests/helpers.ts`). O modo Docker do terminal **não** foi exercitado no ambiente de desenvolvimento atual (Docker indisponível lá); valide-o com `DIAMIND_TERMINAL_MODE=docker` em uma máquina com Docker.
 
 ## Limitações conhecidas do MVP
 
 - Tool calling exige modelo/provedor compatível; o formato legado `function_call` é rejeitado com mensagem clara. Streaming é opcional por provedor.
-- Sem RAG/memória vetorial: o contexto usa o histórico da conversa com limite configurável (`DIAMIND_MAX_CONTEXT_CHARS`).
+- Sem RAG/memória vetorial: contexto limitado por `DIAMIND_MAX_CONTEXT_CHARS`, dentro da conversa.
+- Uma execução por conversa por vez; cancelamento com Ctrl+C.
+- O editor de linha da CLI é intencionalmente simples (sem autocompletar caminhos nem sintaxe colorida além do streaming do modelo).
 - Sem autenticação, multiusuário, nuvem, marketplace de ferramentas, multiagente ou IDE completa (por design do escopo).
-- Uma execução por conversa por vez; cancelamento disponível na interface.
-- O terminal em modo `host` não substitui um sandbox de kernel/contêiner.
 
-## Verificação rápida do MVP
+## Verificação rápida
 
-1. `npm run dev` → interface abre em `http://localhost:5173`.
-2. Cadastre OpenAI ou OpenRouter em **Configurações**, teste a conexão e salve.
-3. Envie “Inspecione este projeto” e veja as ferramentas sendo executadas.
-4. Peça a criação de um arquivo simples e confirme a escrita no workspace.
-5. Recarregue a página: a conversa permanece (SQLite).
+1. `npm run build && npm link` e depois `diamind --help` / `diamind --version`.
+2. `diamind` → `/provider add` (OpenAI/OpenRouter), teste de conexão e salvar.
+3. Envie “Inspecione este projeto” e veja as ferramentas no terminal.
+4. `Ctrl+C` durante uma tarefa cancela; reinicie `diamind` e confirme que a conversa continuou (`/sessions`).

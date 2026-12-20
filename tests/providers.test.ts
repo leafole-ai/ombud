@@ -5,6 +5,7 @@ import { OpenAICompatibleAdapter, buildEndpoint } from '../src/providers/openai-
 import { parseSseStream } from '../src/providers/openai-compatible/sse.js';
 import type { ResolvedProviderConfig } from '../src/providers/types/index.js';
 import { CommandPolicy } from '../src/security/command-policy.js';
+import { findProvider } from '../src/providers/service.js';
 import { createTempEnv, createTestApp, errorCode, type TempEnv } from './helpers.js';
 
 const config: ResolvedProviderConfig = {
@@ -117,6 +118,20 @@ describe('provider configuration', () => {
     const fallbackId = app.providerService.getActiveProviderId();
     assert.notEqual(fallbackId, first.id);
     assert.equal(app.providerService.listPublic().providers.some((provider) => provider.id === fallbackId), true);
+  });
+
+  it('finds providers by name, id and unique prefix', () => {
+    const gamma = app.providerService.create({
+      name: 'Gamma Provider',
+      adapter: 'openai-compatible',
+      baseUrl: 'https://gamma.example/v1',
+      modelId: 'gamma-model',
+    });
+    const list = app.providerService.listPublic().providers;
+    assert.equal(findProvider(list, 'gamma provider')?.id, gamma.id);
+    assert.equal(findProvider(list, gamma.id)?.id, gamma.id);
+    assert.equal(findProvider(list, gamma.id.slice(0, 8))?.id, gamma.id);
+    assert.equal(findProvider(list, 'provedor-inexistente'), undefined);
   });
 
   it('rejects invalid provider configuration', () => {
