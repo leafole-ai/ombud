@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+frontend/dist/
+*.tsbuildinfo
+
+# Environment and local secrets
+.env
+.env.*
+!.env.example
+data/*
+!data/.gitkeep
+*.pem
+*.key
+
+# Runtime artifacts created inside workspaces by the terminal
+.diamind/
+
+# Tests and tooling
+.tmp/
+coverage/
+.vite/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Logs
+*.log
+npm-debug.log*
