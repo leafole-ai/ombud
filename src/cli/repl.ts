@@ -19,6 +19,7 @@ import {
   type ProjectConfig,
 } from '../projects/project-config.js';
 import type { AgentEvent } from '../agent/core/events.js';
+import { AUTHORIZED_ROOTS_SETTING_KEY } from '../security/workspace.js';
 import type { SessionRecord } from '../sessions/types.js';
 import type { Checkpoint, RestoreResult } from '../snapshots/snapshot-service.js';
 import type { AgentMode } from '../tools/types.js';
@@ -84,6 +85,9 @@ const HELP_TEXT = `Comandos disponíveis:
   /new                  nova conversa neste workspace
   /workspace            mostrar workspace e opções autorizadas
   /workspace <nome>     abrir nova conversa em outro workspace autorizado
+  /authorize-root [caminho]  autorizar explicitamente um diretório (padrão: atual) como raiz, ex.: a raiz do projeto
+  /authorized-roots     listar raízes autorizadas
+  /unauthorize-root <caminho>  revogar uma raiz extra autorizada
   /tools                listar ferramentas do agente
   /clear                limpar a tela
   /cancel               cancelar execução em andamento (também: Ctrl+C)
@@ -147,6 +151,10 @@ export function getOrCreateSession(
 }
 
 const USER_OVERRIDES_KEY = 'permissionOverrides';
+
+function persistAuthorizedRoots(app: DiamindApp): void {
+  app.settings.setJson(AUTHORIZED_ROOTS_SETTING_KEY, app.workspacePolicy.getAdditionalRoots());
+}
 
 export function loadUserPermissionOverrides(app: DiamindApp): Record<string, PermissionDecision> {
   try {
@@ -1017,6 +1025,61 @@ async function handleSlashCommand(ctx: SlashContext, rawLine: string): Promise<b
       statusOutput.write('Uso: /lsp [status|diagnostics <arquivo>]\n');
       return false;
     }
+    case 'authorize-root': {
+      const targetInput = args.join(' ').trim();
+      const targetAbs = path.resolve(process.cwd(), targetInput || '.');
+      let canonicalPreview = targetAbs;
+      try {
+        canonicalPreview = await fs.realpath(targetAbs);
+      } catch {
+        // addAuthorizedRoot reportará o erro abaixo
+      }
+      const answer = await io.question(
+        `Autorizar "${canonicalPreview}" como raiz de workspace do Ombud? O agente poderá ler/editar arquivos e executar comandos dentro dela. [s/N]: `,
+      );
+      if (!answer || !/^[sSyY]/.test(answer.trim())) {
+        output.write('Autorização cancelada.\n');
+        return false;
+      }
+      try {
+        const canonical = await app.workspacePolicy.addAuthorizedRoot(targetAbs);
+        persistAuthorizedRoots(app);
+        const canonicalWs = await app.workspacePolicy.authorize(canonical);
+        state.workspaceRoot = canonicalWs;
+        state.session = app.sessionService.create({ workspacePath: canonicalWs });
+        try {
+          await applyWorkspaceSettings(app, state, canonicalWs);
+        } catch (error) {
+          statusOutput.write(`Configuração do projeto inválida: ${errorMessage(error, 'inválida')}\n`);
+        }
+        output.write(`Raiz autorizada: ${canonicalWs}. Nova conversa aberta nela.\n`);
+      } catch (error) {
+        statusOutput.write(`${errorMessage(error, 'Não foi possível autorizar a raiz.')}\n`);
+      }
+      return false;
+    }
+    case 'authorized-roots': {
+      const extras = app.workspacePolicy.getAdditionalRoots();
+      output.write(
+        `Raiz principal: ${app.workspacePolicy.allowedRoot}\nRaízes extras autorizadas: ${extras.length > 0 ? extras.join(', ') : 'nenhuma'}\n`,
+      );
+      return false;
+    }
+    case 'unauthorize-root': {
+      const target = args.join(' ').trim();
+      if (!target) {
+        statusOutput.write('Uso: /unauthorize-root <caminho>\n');
+        return false;
+      }
+      try {
+        const removed = await app.workspacePolicy.removeAuthorizedRoot(path.resolve(process.cwd(), target));
+        persistAuthorizedRoots(app);
+        output.write(removed ? `Raiz revogada: ${target}\n` : `Nenhuma raiz extra corresponde a: ${target}\n`);
+      } catch (error) {
+        statusOutput.write(`${errorMessage(error, 'Não foi possível revogar a raiz.')}\n`);
+      }
+      return false;
+    }
     default:
       statusOutput.write(`Comando desconhecido: /${command}. Use /help para ver os comandos.\n`);
       return false;
@@ -1069,7 +1132,7 @@ export async function runInteractive(options: RunInteractiveOptions): Promise<vo
   output.write(`${renderer.dim('Modo:')}      ${state.mode}\n`);
   output.write(`${renderer.dim('Terminal:')}  ${terminal.label}\n`);
   if (terminal.warning) output.write(`${renderer.dim('Aviso:')}      ${terminal.warning}\n`);
-  output.write(`${renderer.dim('Digite /help para comandos. Ctrl+C cancela a execução; na entrada vazia, sai.')}\n\n`);
+  output.write(`${renderer.dim('Digite /help para comandos. Enter envia; Ctrl+J quebra linha; colar preserva quebras. Ctrl+C cancela; na entrada vazia, sai.')}\n\n`);
 
   const slashCtx: SlashContext = { app, io, output, statusOutput, renderer, state };
 

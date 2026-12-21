@@ -7,7 +7,8 @@ import { listMemoryTopics, rememberInProject } from '../src/memory/memory-servic
 import { loadInstructionBundle, loadScopedInstructions } from '../src/projects/instructions.js';
 import { loadProjectConfig } from '../src/projects/project-config.js';
 import { SnapshotService } from '../src/snapshots/snapshot-service.js';
-import { createTempEnv, type TempEnv } from './helpers.js';
+import { createTempEnv, createTestApp, type TempEnv } from './helpers.js';
+import { AUTHORIZED_ROOTS_SETTING_KEY } from '../src/security/workspace.js';
 
 describe('rebranding compatibility (Ombud/Diamind legacy)', () => {
   let env: TempEnv;
@@ -121,5 +122,29 @@ describe('rebranding compatibility (Ombud/Diamind legacy)', () => {
     assert.ok(undone);
     assert.deepEqual(undone.conflicts, []);
     assert.equal(await fs.readFile(file, 'utf8'), 'v1\n');
+  });
+
+  it('explicitly authorized roots persist across app restarts', async () => {
+    const env2 = await createTempEnv();
+    const extra = path.join(env2.base, 'proj-root');
+    await fs.mkdir(extra, { recursive: true });
+
+    const app1 = await createTestApp(env2);
+    try {
+      const canonical = await app1.workspacePolicy.addAuthorizedRoot(extra);
+      app1.settings.setJson(AUTHORIZED_ROOTS_SETTING_KEY, app1.workspacePolicy.getAdditionalRoots());
+      assert.equal(await app1.workspacePolicy.authorize(canonical), await fs.realpath(extra));
+    } finally {
+      await app1.close();
+    }
+
+    const app2 = await createTestApp(env2);
+    try {
+      assert.equal(app2.workspacePolicy.getAdditionalRoots().length, 1);
+      assert.equal(await app2.workspacePolicy.authorize(extra), await fs.realpath(extra));
+    } finally {
+      await app2.close();
+      await env2.cleanup();
+    }
   });
 });

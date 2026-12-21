@@ -10,7 +10,7 @@ export class CancelledInputError extends Error {
 }
 
 export interface PromptIO {
-  /** Lê uma linha. Retorna `null` em EOF (Ctrl+D com linha vazia ou fim do stream). */
+  /** Lê uma entrada (pode conter várias linhas). Retorna `null` em EOF (Ctrl+D com entrada vazia ou fim do stream). */
   question(prompt: string): Promise<string | null>;
   /** Lê uma linha sem ecoar os caracteres (para API keys). */
   secret(prompt: string): Promise<string | null>;
@@ -27,7 +27,7 @@ type InputStream = Readable & {
   resume?(): unknown;
 };
 
-type OutputStream = Writable & { isTTY?: boolean };
+type OutputStream = Writable & { isTTY?: boolean; columns?: number };
 
 interface PendingPrompt {
   resolve: (value: string | null) => void;
@@ -63,10 +63,32 @@ function parseEscape(text: string, start: number): EscapeSequence | null {
   return null;
 }
 
+const BRACKETED_PASTE_START = '\x1b[200~';
+const BRACKETED_PASTE_END = '\x1b[201~';
+
 /**
- * Editor de linha mínimo em raw mode (sem TUI): prompt, edição básica,
- * histórico com ↑/↓, máscara para segredos e Ctrl+C contextual
- * (cancela o prompt ou, durante uma execução, cancela a tarefa).
+ * Sanitiza texto colado: normaliza quebras, remove sequências de escape e
+ * controles (exceto \n) e troca tab por espaços — colar nunca pode injetar
+ * códigos de terminal no redraw nem submeter a mensagem por acidente.
+ */
+export function sanitizePastedText(raw: string): string {
+  return raw
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b[@-Z\\-_]/g, '')
+    .replace(/\r\n|\r/g, '\n')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/\t/g, '  ');
+}
+
+/**
+ * Editor de entrada em raw mode (sem TUI): prompt multilinha, colagem
+ * (bracketed paste com fallback heurístico), histórico com ↑/↓, máscara
+ * para segredos e Ctrl+C contextual (cancela o prompt ou, durante uma
+ * execução, cancela a tarefa).
+ *
+ * Teclas: Enter (\r) envia; Ctrl+J (\n) e Shift/Alt/Ctrl+Enter inserem
+ * nova linha; ↑/↓ navegam entre linhas do texto e depois pelo histórico.
  */
 export class TerminalPrompt implements PromptIO {
   private pending: PendingPrompt | null = null;
@@ -77,9 +99,17 @@ export class TerminalPrompt implements PromptIO {
   private draft = '';
   private cancelHandler: (() => void) | null = null;
   private started = false;
+  private pasting = false;
+  private pasteBuffer = '';
+  private renderedRows = 0;
+  private lastCursorRow = 0;
 
   private readonly onData = (chunk: Buffer | string): void => {
     this.handleData(chunk);
+  };
+
+  private readonly onResize = (): void => {
+    this.render();
   };
 
   constructor(
@@ -92,16 +122,40 @@ export class TerminalPrompt implements PromptIO {
     this.started = true;
     if (this.input.isTTY && typeof this.input.setRawMode === 'function') {
       this.input.setRawMode(true);
+      // Habilita bracketed paste: colagens chegam marcadas (200~/201~) e nunca
+      // são confundidas com Enter digitado.
+      try {
+        this.output.write('\x1b[?2004h');
+      } catch {
+        // ignore
+      }
     }
     this.input.on('data', this.onData);
     this.input.resume?.();
+    try {
+      const emitter = this.output as unknown as { on?: (event: string, cb: () => void) => void };
+      emitter.on?.('resize', this.onResize);
+    } catch {
+      // sem suporte a resize neste stream
+    }
   }
 
   stop(): void {
     if (!this.started) return;
     this.started = false;
     this.input.removeListener('data', this.onData);
+    try {
+      const emitter = this.output as unknown as { removeListener?: (event: string, cb: () => void) => void; off?: (event: string, cb: () => void) => void };
+      (emitter.removeListener ?? emitter.off)?.call(emitter, 'resize', this.onResize);
+    } catch {
+      // ignore
+    }
     if (this.input.isTTY && typeof this.input.setRawMode === 'function') {
+      try {
+        this.output.write('\x1b[?2004l');
+      } catch {
+        // ignore
+      }
       try {
         this.input.setRawMode(false);
       } catch {
@@ -111,9 +165,12 @@ export class TerminalPrompt implements PromptIO {
     if (this.pending) {
       const pending = this.pending;
       this.pending = null;
+      this.resetRenderState();
       pending.resolve(null);
     }
     this.cancelHandler = null;
+    this.pasting = false;
+    this.pasteBuffer = '';
   }
 
   question(prompt: string): Promise<string | null> {
@@ -137,27 +194,93 @@ export class TerminalPrompt implements PromptIO {
     this.cursor = 0;
     this.historyIndex = null;
     this.draft = '';
+    this.pasting = false;
+    this.pasteBuffer = '';
+    this.resetRenderState();
     return new Promise<string | null>((resolve, reject) => {
       this.pending = { resolve, reject, prompt, hidden };
       this.render();
     });
   }
 
-  private render(): void {
-    if (!this.pending) return;
-    const display = this.pending.hidden ? '*'.repeat(this.buffer.length) : this.buffer;
-    const afterCursor = this.pending.hidden
-      ? '*'.repeat(Math.max(0, this.buffer.length - this.cursor))
-      : this.buffer.slice(this.cursor);
-    const moveLeft = visibleLength(afterCursor);
-    this.output.write(`\r\x1b[K${this.pending.prompt}${display}${moveLeft > 0 ? `\x1b[${moveLeft}D` : ''}`);
+  private resetRenderState(): void {
+    this.renderedRows = 0;
+    this.lastCursorRow = 0;
   }
 
-  private insert(text: string): void {
+  private terminalColumns(): number {
+    const columns = this.output.columns;
+    return typeof columns === 'number' && columns > 0 ? columns : 0;
+  }
+
+  private rowsForLine(visibleLen: number, prefixLen: number): number {
+    const cols = this.terminalColumns();
+    if (cols <= 0) return 1;
+    return Math.max(1, Math.ceil((prefixLen + visibleLen) / cols));
+  }
+
+  private render(): void {
     if (!this.pending) return;
+    const prompt = this.pending.prompt;
+    const prefixLen = visibleLength(prompt);
+    const display = this.pending.hidden ? this.buffer.replace(/[^\n]/g, '*') : this.buffer;
+    const lines = display.split('\n');
+    const cols = this.terminalColumns();
+
+    let totalRows = 0;
+    const rowStarts: number[] = [];
+    for (const line of lines) {
+      rowStarts.push(totalRows);
+      totalRows += this.rowsForLine(visibleLength(line), prefixLen);
+    }
+
+    const beforeCursor = this.buffer.slice(0, this.cursor);
+    const cursorLine = beforeCursor.split('\n').length - 1;
+    const cursorCol = this.cursor - (beforeCursor.lastIndexOf('\n') + 1);
+    const cursorRow = rowStarts[cursorLine] + (cols > 0 ? Math.floor((prefixLen + cursorCol) / cols) : 0);
+
+    let out = '';
+    if (this.renderedRows > 0) {
+      if (this.renderedRows - 1 > 0) out += `\x1b[${this.renderedRows - 1}A`;
+      out += '\r\x1b[J';
+    }
+    lines.forEach((line, index) => {
+      if (index > 0) out += '\r\n';
+      out += `${index === 0 ? prompt : ' '.repeat(prefixLen)}${line}`;
+    });
+    const rowsFromBottom = totalRows - 1 - cursorRow;
+    if (rowsFromBottom > 0) out += `\x1b[${rowsFromBottom}A`;
+    out += '\r';
+    const cursorColVisual = cols > 0 ? ((prefixLen + cursorCol) % cols) + 1 : prefixLen + cursorCol + 1;
+    if (cursorColVisual > 1) out += `\x1b[${cursorColVisual - 1}C`;
+
+    this.renderedRows = totalRows;
+    this.lastCursorRow = cursorRow;
+    this.output.write(out);
+  }
+
+  /** Move o cursor para o fim do bloco renderizado e avança uma linha. */
+  private finishLine(): void {
+    let out = '';
+    const down = Math.max(0, this.renderedRows - 1 - this.lastCursorRow);
+    if (down > 0) out += `\x1b[${down}B`;
+    out += '\r\n';
+    this.resetRenderState();
+    this.output.write(out);
+  }
+
+  private insertText(text: string): void {
+    if (!this.pending || !text) return;
     this.buffer = this.buffer.slice(0, this.cursor) + text + this.buffer.slice(this.cursor);
     this.cursor += text.length;
+    this.historyIndex = null;
     this.render();
+  }
+
+  private insertPaste(raw: string): void {
+    if (!this.pending) return;
+    const sanitized = sanitizePastedText(raw);
+    if (sanitized) this.insertText(sanitized);
   }
 
   private backspace(): void {
@@ -166,6 +289,7 @@ export class TerminalPrompt implements PromptIO {
     const width = unit >= 0xdc00 && unit <= 0xdfff && this.cursor > 1 ? 2 : 1;
     this.buffer = this.buffer.slice(0, this.cursor - width) + this.buffer.slice(this.cursor);
     this.cursor -= width;
+    this.historyIndex = null;
     this.render();
   }
 
@@ -174,7 +298,17 @@ export class TerminalPrompt implements PromptIO {
     const unit = this.buffer.charCodeAt(this.cursor);
     const width = unit >= 0xd800 && unit <= 0xdbff ? 2 : 1;
     this.buffer = this.buffer.slice(0, this.cursor) + this.buffer.slice(this.cursor + width);
+    this.historyIndex = null;
     this.render();
+  }
+
+  private lineStartIndex(): number {
+    return this.buffer.lastIndexOf('\n', this.cursor - 1) + 1;
+  }
+
+  private lineEndIndex(): number {
+    const next = this.buffer.indexOf('\n', this.cursor);
+    return next < 0 ? this.buffer.length : next;
   }
 
   private historyMove(direction: 1 | -1): void {
@@ -196,6 +330,27 @@ export class TerminalPrompt implements PromptIO {
     this.render();
   }
 
+  private moveVertical(delta: 1 | -1): void {
+    if (!this.pending) return;
+    const lines = this.buffer.split('\n');
+    const before = this.buffer.slice(0, this.cursor);
+    const lineIndex = before.split('\n').length - 1;
+    const col = this.cursor - (before.lastIndexOf('\n') + 1);
+    const targetLine = lineIndex + delta;
+    if (targetLine < 0) {
+      this.historyMove(-1);
+      return;
+    }
+    if (targetLine >= lines.length) {
+      this.historyMove(1);
+      return;
+    }
+    let start = 0;
+    for (let index = 0; index < targetLine; index++) start += lines[index].length + 1;
+    this.cursor = start + Math.min(col, lines[targetLine].length);
+    this.render();
+  }
+
   private submit(): void {
     if (!this.pending) return;
     const pending = this.pending;
@@ -205,10 +360,12 @@ export class TerminalPrompt implements PromptIO {
     this.cursor = 0;
     this.historyIndex = null;
     this.draft = '';
+    this.pasting = false;
+    this.pasteBuffer = '';
     if (value.trim() && this.history[this.history.length - 1] !== value) {
       this.history.push(value);
     }
-    this.output.write('\r\n');
+    this.finishLine();
     pending.resolve(value);
   }
 
@@ -219,7 +376,10 @@ export class TerminalPrompt implements PromptIO {
       this.buffer = '';
       this.cursor = 0;
       this.historyIndex = null;
-      this.output.write('^C\r\n');
+      this.pasting = false;
+      this.pasteBuffer = '';
+      this.finishLine();
+      this.output.write('^C');
       pending.reject(new CancelledInputError());
       return;
     }
@@ -231,7 +391,7 @@ export class TerminalPrompt implements PromptIO {
     if (this.buffer.length === 0) {
       const pending = this.pending;
       this.pending = null;
-      this.output.write('\r\n');
+      this.finishLine();
       pending.resolve(null);
     } else {
       this.deleteAtCursor();
@@ -241,11 +401,11 @@ export class TerminalPrompt implements PromptIO {
   private handleEscape(params: string, final: string): void {
     if (!this.pending) return;
     if (final === 'A') {
-      this.historyMove(-1);
+      this.moveVertical(-1);
       return;
     }
     if (final === 'B') {
-      this.historyMove(1);
+      this.moveVertical(1);
       return;
     }
     if (final === 'C') {
@@ -259,35 +419,85 @@ export class TerminalPrompt implements PromptIO {
       return;
     }
     if (final === 'H') {
-      this.cursor = 0;
+      this.cursor = this.lineStartIndex();
       this.render();
       return;
     }
     if (final === 'F') {
-      this.cursor = this.buffer.length;
+      this.cursor = this.lineEndIndex();
       this.render();
       return;
     }
     if (final === '~') {
       if (params === '3') this.deleteAtCursor();
       else if (params === '1' || params === '7') {
-        this.cursor = 0;
+        this.cursor = this.lineStartIndex();
         this.render();
       } else if (params === '4' || params === '8') {
-        this.cursor = this.buffer.length;
+        this.cursor = this.lineEndIndex();
         this.render();
       }
+      return;
     }
+    if (final === 'u' && params.startsWith('13')) {
+      // Enter com modificador (Shift/Alt/Ctrl via CSI-u): nova linha.
+      this.insertText('\n');
+    }
+  }
+
+  /** Meio de chunk com quebra seguida de mais conteúdo = colagem (terminais sem bracketed paste). */
+  private looksLikePaste(text: string): boolean {
+    const firstBreak = text.search(/[\r\n]/);
+    if (firstBreak < 0) return false;
+    const rest = text.slice(firstBreak).replace(/^(\r\n|\r|\n)+/, '');
+    return rest.trim().length > 0;
+  }
+
+  private drainPaste(): void {
+    const endIndex = this.pasteBuffer.indexOf(BRACKETED_PASTE_END);
+    if (endIndex < 0) return;
+    const content = this.pasteBuffer.slice(0, endIndex);
+    const rest = this.pasteBuffer.slice(endIndex + BRACKETED_PASTE_END.length);
+    this.pasting = false;
+    this.pasteBuffer = '';
+    this.insertPaste(content);
+    if (rest) this.handleData(rest);
   }
 
   private handleData(chunk: Buffer | string): void {
     const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+
+    if (this.pasting) {
+      this.pasteBuffer += text;
+      this.drainPaste();
+      return;
+    }
+
+    if (this.looksLikePaste(text)) {
+      // Colagem sem bracketed paste: insere tudo como texto (nunca envia por linha).
+      this.insertPaste(text);
+      return;
+    }
+
     let index = 0;
     while (index < text.length) {
       const char = text[index];
+
       if (char === '\x1b') {
+        // Alt+Enter em muitos terminais: ESC seguido de CR/LF.
+        if (text[index + 1] === '\r' || text[index + 1] === '\n') {
+          this.insertText('\n');
+          index += 2;
+          continue;
+        }
         const sequence = parseEscape(text, index);
         if (sequence) {
+          if (sequence.params === '200' && sequence.final === '~') {
+            this.pasting = true;
+            this.pasteBuffer = text.slice(sequence.next);
+            this.drainPaste();
+            return;
+          }
           this.handleEscape(sequence.params, sequence.final);
           index = sequence.next;
         } else {
@@ -295,8 +505,14 @@ export class TerminalPrompt implements PromptIO {
         }
         continue;
       }
-      if (char === '\r' || char === '\n') {
+      if (char === '\r') {
         this.submit();
+        index += 1;
+        continue;
+      }
+      if (char === '\n') {
+        // Ctrl+J: nova linha sem enviar.
+        this.insertText('\n');
         index += 1;
         continue;
       }
@@ -319,6 +535,7 @@ export class TerminalPrompt implements PromptIO {
         if (this.pending) {
           this.buffer = '';
           this.cursor = 0;
+          this.historyIndex = null;
           this.render();
         }
         index += 1;
@@ -326,7 +543,7 @@ export class TerminalPrompt implements PromptIO {
       }
       if (char === '\x01') {
         if (this.pending) {
-          this.cursor = 0;
+          this.cursor = this.lineStartIndex();
           this.render();
         }
         index += 1;
@@ -334,7 +551,7 @@ export class TerminalPrompt implements PromptIO {
       }
       if (char === '\x05') {
         if (this.pending) {
-          this.cursor = this.buffer.length;
+          this.cursor = this.lineEndIndex();
           this.render();
         }
         index += 1;
@@ -346,7 +563,7 @@ export class TerminalPrompt implements PromptIO {
         continue;
       }
       const printable = String.fromCodePoint(codePoint);
-      this.insert(printable);
+      this.insertText(printable);
       index += printable.length;
     }
   }

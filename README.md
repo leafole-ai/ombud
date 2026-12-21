@@ -123,6 +123,8 @@ Sem autenticação, deixe a API key em branco no assistente. O **teste de conex�
 
 Por padrão, o Ombud autoriza a pasta `./workspace`. Para os seus projetos, copie `.env.example` para `.env` e ajuste `OMBUD_WORKSPACES_ROOT` (ex.: `C:\Users\voce\Projetos` no Windows ou `/home/voce/projetos` no Linux/macOS). A raiz autorizada e seus subdiretórios imediatos podem ser selecionados com `--workspace <nome>` ou `/workspace <nome>`. Cada conversa fica associada a um workspace.
 
+**Trabalhar na raiz do projeto (em vez de `workspace/`):** só com autorização explícita — nunca silenciosamente. Use a flag `ombud --workspace-root <caminho>` (vale só para aquela invocação) ou, na sessão interativa, `/authorize-root [caminho]` (padrão: diretório atual; pede confirmação, abre uma nova conversa na raiz e persiste a autorização para futuras execuções). Gerencie com `/authorized-roots` e revogue com `/unauthorize-root <caminho>` (a raiz principal de `OMBUD_WORKSPACES_ROOT` não é revogável pela sessão — ajuste a configuração). Caminhos fora de qualquer raiz autorizada continuam bloqueados, incluindo via symlinks.
+
 ## Modos, permissões, projeto e checkpoints
 
 **Plan Mode** (`/mode plan`, `--mode plan`): o agente investiga com ferramentas de leitura e apresenta um plano (objetivo, arquivos, etapas, dependências, riscos e estratégia de testes). Escritas, edições e terminal são bloqueados **no backend** (não só no prompt). Digite `APROVADO` na sessão para seguir ao build com o plano no contexto, ou peça ajustes. **Build Mode** é o modo normal de implementação.

@@ -7,7 +7,7 @@ import { ProviderRegistry } from './providers/registry.js';
 import { ProviderService } from './providers/service.js';
 import { CommandPolicy } from './security/command-policy.js';
 import { SecretBox } from './security/secrets.js';
-import { WorkspacePolicy } from './security/workspace.js';
+import { WorkspacePolicy, AUTHORIZED_ROOTS_SETTING_KEY } from './security/workspace.js';
 import { RunStore } from './sessions/run-store.js';
 import { SessionService } from './sessions/session-service.js';
 import { SettingsStore } from './database/settings.js';
@@ -52,10 +52,15 @@ export async function createDiamindApp(options: { config: AppConfig; logger?: Ag
   const logger = options.logger ?? stderrLogger;
 
   await fs.mkdir(config.dataDir, { recursive: true });
-  const workspacePolicy = await WorkspacePolicy.create(config.workspacesRoot);
   const db = openDatabase(config.dbPath);
 
   try {
+    const settings = new SettingsStore(db);
+    const persistedRoots = settings.getJson<string[]>(AUTHORIZED_ROOTS_SETTING_KEY);
+    const workspacePolicy = await WorkspacePolicy.create(
+      config.workspacesRoot,
+      Array.isArray(persistedRoots) ? persistedRoots.filter((root): root is string => typeof root === 'string') : [],
+    );
     const secretBox = new SecretBox(config.secretKeyPath);
 
     const providerRegistry = new ProviderRegistry();
@@ -63,7 +68,6 @@ export async function createDiamindApp(options: { config: AppConfig; logger?: Ag
     const providerService = new ProviderService(db, secretBox, providerRegistry);
 
     const sessionService = new SessionService(db);
-    const settings = new SettingsStore(db);
     const runStore = new RunStore(db);
     const interrupted = runStore.markInterruptedRuns();
     if (interrupted > 0) logger.warn(`[ombud] ${interrupted} execução(ões) interrompida(s) no encerramento anterior foram marcadas como canceladas.`);

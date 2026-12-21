@@ -17,7 +17,7 @@ import type {
 } from '../types/index.js';
 import { parseSseStream } from './sse.js';
 
-const USER_AGENT = 'Ombud/0.1.0 (+Leafole AI)';
+const USER_AGENT = 'Ombud/0.1.1 (+Leafole AI)';
 const TEST_TIMEOUT_MS = 20_000;
 
 type JsonRecord = Record<string, unknown>;

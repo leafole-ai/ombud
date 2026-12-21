@@ -64,6 +64,56 @@ describe('terminal prompt', () => {
     }
   });
 
+  it('keeps bracketed pastes as multiline text instead of submitting per line', async () => {
+    const input = new PassThrough();
+    const output = new CollectStream();
+    const editor = new TerminalPrompt(input, output);
+    editor.start();
+    try {
+      const promise = editor.question('› ');
+      input.write('\x1b[200~primeira linha\nsegunda linha\r\nterceira\x1b[201~');
+      input.write('\r');
+      assert.equal(await promise, 'primeira linha\nsegunda linha\nterceira');
+      assert.match(output.text(), /primeira linha/);
+      assert.match(output.text(), /segunda linha/);
+    } finally {
+      editor.stop();
+    }
+  });
+
+  it('detects pastes without bracketed mode and sanitizes escape sequences', async () => {
+    const input = new PassThrough();
+    const output = new CollectStream();
+    const editor = new TerminalPrompt(input, output);
+    editor.start();
+    try {
+      const promise = editor.question('› ');
+      input.write('antes \x1b[31mvermelho\x1b[0m\ndepois');
+      input.write('\r');
+      assert.equal(await promise, 'antes vermelho\ndepois');
+    } finally {
+      editor.stop();
+    }
+  });
+
+  it('Ctrl+J inserts a newline while Enter submits', async () => {
+    const input = new PassThrough();
+    const output = new CollectStream();
+    const editor = new TerminalPrompt(input, output);
+    editor.start();
+    try {
+      const promise = editor.question('› ');
+      input.write('linha A');
+      input.write('\n');
+      input.write('linha B');
+      input.write('\r');
+      assert.equal(await promise, 'linha A\nlinha B');
+      assert.match(output.text(), /linha B/);
+    } finally {
+      editor.stop();
+    }
+  });
+
   it('masks secrets and rejects on Ctrl+C', async () => {
     const input = new PassThrough();
     const output = new CollectStream();
@@ -147,7 +197,7 @@ describe('terminal renderer', () => {
 
 describe('cli program', () => {
   it('exposes provider/model/session flags in help', () => {
-    const program = createProgram('0.1.0', async () => 0);
+    const program = createProgram('0.1.1', async () => 0);
     const help = program.helpInformation();
     assert.match(help, /--provider/);
     assert.match(help, /--model/);
@@ -161,7 +211,7 @@ describe('cli program', () => {
   it('parses -p/--print with output format and --yes', async () => {
     let capturedPrompt: string | undefined;
     let capturedOptions: { outputFormat?: string; yes?: boolean } | undefined;
-    const program = createProgram('0.1.0', async (prompt, opts) => {
+    const program = createProgram('0.1.1', async (prompt, opts) => {
       capturedPrompt = prompt;
       capturedOptions = opts;
       return 0;
@@ -170,6 +220,16 @@ describe('cli program', () => {
     assert.equal(capturedPrompt, 'Explique o projeto');
     assert.equal(capturedOptions?.outputFormat, 'json');
     assert.equal(capturedOptions?.yes, true);
+  });
+
+  it('parses --workspace-root as an explicit per-invocation authorization', async () => {
+    let captured: { workspaceRoot?: string } | undefined;
+    const program = createProgram('0.1.1', async (_prompt, opts) => {
+      captured = opts;
+      return 0;
+    });
+    await program.parseAsync(['--workspace-root', 'C:/proj', '-p', 'oi'], { from: 'user' });
+    assert.equal(captured?.workspaceRoot, 'C:/proj');
   });
 
   it('JsonRunCollector captures final text and tool outcomes', () => {

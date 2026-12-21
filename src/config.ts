@@ -73,7 +73,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = p
   return {
     // Compatibilidade: nomes de arquivo do banco/cofre permanecem estáveis
     // para não perder sessões nem chaves de API de instalações Diamind.
-    version: '0.1.0',
+    version: '0.1.1',
     dataDir,
     dbPath: path.join(dataDir, 'diamind.db'),
     secretKeyPath: path.join(dataDir, '.diamind.key'),

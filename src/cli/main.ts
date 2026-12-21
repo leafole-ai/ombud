@@ -17,6 +17,7 @@ export interface CliOptions {
   model?: string;
   session?: string;
   workspace?: string;
+  workspaceRoot?: string;
   newSession?: boolean;
   mode?: string;
   yes?: boolean;
@@ -37,6 +38,7 @@ export function createProgram(version: string, run: CliRun): Command {
     .option('--model <id>', 'Modelo a usar nesta invocação')
     .option('--session <id>', 'Continuar uma conversa existente pelo id')
     .option('--workspace <caminho>', 'Workspace autorizado (relativo à raiz ou absoluto dentro dela)')
+    .option('--workspace-root <caminho>', 'Autorizar explicitamente este diretório como raiz de workspaces nesta invocação (ex.: a raiz do projeto)')
     .option('--new-session', 'Começar uma nova conversa em vez de continuar a última')
     .option('--mode <plan|build>', 'Modo inicial: plan (somente leitura) ou build')
     .option('--yes', 'Aprovar automaticamente permissões "ask" nesta invocação')
@@ -90,6 +92,23 @@ async function runWithConfig(config: AppConfig, prompt: string | undefined, opti
     if (options.outputFormat !== undefined && options.outputFormat !== 'text' && options.outputFormat !== 'json') {
       process.stderr.write(`Formato de saída inválido: ${options.outputFormat}. Use text ou json.\n`);
       return 2;
+    }
+    if (options.workspaceRoot) {
+      const resolvedRoot = path.resolve(process.cwd(), options.workspaceRoot);
+      let rootStat: fs.Stats;
+      try {
+        rootStat = fs.statSync(resolvedRoot);
+      } catch {
+        process.stderr.write(`Raiz de workspace inexistente: ${options.workspaceRoot}\n`);
+        return 2;
+      }
+      if (!rootStat.isDirectory()) {
+        process.stderr.write(`Raiz de workspace não é um diretório: ${options.workspaceRoot}\n`);
+        return 2;
+      }
+      // Autorização explícita por invocação: esta flag substitui a raiz padrão
+      // (OMBUD_WORKSPACES_ROOT/./workspace) somente para esta execução.
+      config = { ...config, workspacesRoot: resolvedRoot };
     }
     app = await createDiamindApp({ config, logger });
 

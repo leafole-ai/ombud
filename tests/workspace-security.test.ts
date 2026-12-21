@@ -104,4 +104,26 @@ describe('workspace security', () => {
     const resolved = await workspaceFs.resolveFile('link-in/answer.ts');
     assert.equal(resolved, await fs.realpath(path.join(demoRoot, 'src/deep/answer.ts')));
   });
+
+  it('supports explicitly authorized additional roots (e.g. the project root)', async () => {
+    const extraRoot = path.join(env.base, 'explicit-project');
+    await fs.mkdir(path.join(extraRoot, 'only-extra'), { recursive: true });
+    await fs.writeFile(path.join(extraRoot, 'app.txt'), 'x', 'utf8');
+
+    const policy2 = await WorkspacePolicy.create(env.workspacesRoot, [extraRoot]);
+    assert.equal(policy2.getAdditionalRoots().length, 1);
+    assert.equal(await policy2.authorize(extraRoot), await fs.realpath(extraRoot));
+    assert.equal(await policy2.authorize('only-extra'), await fs.realpath(path.join(extraRoot, 'only-extra')));
+
+    const listed = await policy2.listWorkspaces();
+    const realExtra = await fs.realpath(extraRoot);
+    assert.equal(listed.some((workspace) => workspace.canonicalPath === realExtra), true);
+
+    await assert.rejects(policy2.authorize(path.join(extraRoot, '..', 'outside-dir')), (error: unknown) =>
+      errorCode(error) === 'WORKSPACE_NOT_AUTHORIZED',
+    );
+
+    assert.equal(await policy2.removeAuthorizedRoot(extraRoot), true);
+    await assert.rejects(policy2.authorize(extraRoot), (error: unknown) => errorCode(error) === 'WORKSPACE_NOT_AUTHORIZED');
+  });
 });

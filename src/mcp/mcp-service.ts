@@ -181,7 +181,7 @@ class McpStdioClient {
       {
         protocolVersion: '2024-11-05',
         capabilities: {},
-        clientInfo: { name: 'Ombud', version: '0.1.0' },
+        clientInfo: { name: 'Ombud', version: '0.1.1' },
       },
       REQUEST_TIMEOUT_MS,
     );

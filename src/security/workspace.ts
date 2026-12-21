@@ -50,6 +50,8 @@ function assertNotSensitive(relativePath: string): void {
   }
 }
 
+export const AUTHORIZED_ROOTS_SETTING_KEY = 'authorizedRoots';
+
 /**
  * Fronteira de segurança do workspace.
  *
@@ -59,15 +61,24 @@ function assertNotSensitive(relativePath: string): void {
  *  - impedir caminhos absolutos, `..` e symlinks/junções que escapem da raiz;
  *  - bloquear arquivos sensíveis (credenciais) nas ferramentas de arquivo.
  *
+ * Além da raiz principal (`OMBUD_WORKSPACES_ROOT`/`DIAMIND_WORKSPACES_ROOT`
+ * ou `./workspace` por padrão), o usuário pode autorizar explicitamente
+ * raízes adicionais — por exemplo a raiz do projeto — via `--workspace-root`
+ * na invocação ou `/authorize-root` na sessão (com confirmação). Raízes
+ * extras autorizadas persistem em settings e podem ser revogadas com
+ * `/unauthorize-root`. Nada é ampliado silenciosamente.
+ *
  * Limitação: as verificações são feitas antes da operação. Em um cenário de
  * corrida (outro processo trocando um diretório por um symlink entre a
  * verificação e o uso), há uma janela TOCTOU residual. O MVP é local e de
  * usuário único; para isolamento forte de comandos, use o modo Docker.
  */
 export class WorkspacePolicy {
+  private extraRoots: string[] = [];
+
   private constructor(readonly allowedRoot: string) {}
 
-  static async create(allowedRootInput: string): Promise<WorkspacePolicy> {
+  static async create(allowedRootInput: string, additionalRoots: string[] = []): Promise<WorkspacePolicy> {
     const absolute = path.resolve(allowedRootInput);
     await fs.mkdir(absolute, { recursive: true });
     const real = await fs.realpath(absolute);
@@ -75,56 +86,125 @@ export class WorkspacePolicy {
     if (!stat.isDirectory()) {
       throw new AppError('WORKSPACES_ROOT_INVALID', `A raiz de workspaces não é um diretório: ${absolute}`);
     }
-    return new WorkspacePolicy(real);
+    const policy = new WorkspacePolicy(real);
+    for (const extra of additionalRoots) {
+      try {
+        await policy.addAuthorizedRoot(extra);
+      } catch {
+        // Raiz extra persistida que não existe mais: ignorada na inicialização.
+      }
+    }
+    return policy;
   }
 
-  /** Lista a própria raiz e seus subdiretórios imediatos (sem symlinks). */
-  async listWorkspaces(): Promise<WorkspaceInfo[]> {
-    const rootName = path.basename(this.allowedRoot) || this.allowedRoot;
-    const workspaces: WorkspaceInfo[] = [{ path: '.', name: rootName, canonicalPath: this.allowedRoot }];
+  getAdditionalRoots(): string[] {
+    return [...this.extraRoots];
+  }
 
-    let entries: import('node:fs').Dirent[] = [];
-    try {
-      entries = await fs.readdir(this.allowedRoot, { withFileTypes: true });
-    } catch {
-      return workspaces;
+  allRoots(): string[] {
+    return [this.allowedRoot, ...this.extraRoots];
+  }
+
+  /**
+   * Autoriza explicitamente um diretório adicional como raiz de workspace
+   * (ex.: a raiz do projeto). Idempotente; retorna o caminho canônico.
+   */
+  async addAuthorizedRoot(candidate: string): Promise<string> {
+    if (typeof candidate !== 'string' || candidate.trim() === '' || candidate.includes('\0')) {
+      throw new AppError('WORKSPACE_INVALID', 'Caminho de raiz inválido.');
     }
+    const resolved = path.resolve(candidate);
+    let real: string;
+    try {
+      real = await fs.realpath(resolved);
+    } catch {
+      throw new AppError('WORKSPACE_NOT_FOUND', `Diretório não encontrado: ${candidate}`);
+    }
+    const stat = await fs.stat(real);
+    if (!stat.isDirectory()) {
+      throw new AppError('WORKSPACE_NOT_FOUND', 'O caminho autorizado não é um diretório.');
+    }
+    if (real !== this.allowedRoot && !this.extraRoots.includes(real)) {
+      this.extraRoots.push(real);
+    }
+    return real;
+  }
 
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (workspaces.length >= 101) break;
-      if (!entry.isDirectory() || entry.name.startsWith('.') || IGNORED_DIRECTORY_NAMES.has(entry.name)) continue;
-      const candidate = path.join(this.allowedRoot, entry.name);
+  /** Revoga uma raiz extra autorizada. A raiz principal não é removível por aqui. */
+  async removeAuthorizedRoot(candidate: string): Promise<boolean> {
+    const resolved = path.resolve(candidate);
+    let real = resolved;
+    try {
+      real = await fs.realpath(resolved);
+    } catch {
+      // usa o caminho lexical para comparar com as raízes conhecidas
+    }
+    if (real === this.allowedRoot || resolved === this.allowedRoot) {
+      throw new AppError(
+        'ROOT_NOT_REMOVABLE',
+        'A raiz principal vem de OMBUD_WORKSPACES_ROOT (ou do padrão ./workspace) e não pode ser revogada pela sessão; ajuste a configuração para alterá-la.',
+      );
+    }
+    const before = this.extraRoots.length;
+    this.extraRoots = this.extraRoots.filter((root) => root !== real && root !== resolved);
+    return this.extraRoots.length < before;
+  }
+
+  /** Lista cada raiz autorizada e seus subdiretórios imediatos (sem symlinks). */
+  async listWorkspaces(): Promise<WorkspaceInfo[]> {
+    const workspaces: WorkspaceInfo[] = [];
+    const seen = new Set<string>();
+
+    const pushRoot = async (root: string, isPrimary: boolean): Promise<void> => {
+      if (seen.has(root)) return;
+      seen.add(root);
+      workspaces.push({
+        path: isPrimary ? '.' : root,
+        name: path.basename(root) || root,
+        canonicalPath: root,
+      });
+      let entries: import('node:fs').Dirent[] = [];
       try {
-        const real = await fs.realpath(candidate);
-        if (!isInside(this.allowedRoot, real)) continue;
-        workspaces.push({ path: entry.name, name: entry.name, canonicalPath: real });
+        entries = await fs.readdir(root, { withFileTypes: true });
       } catch {
-        // Entrada inacessível: ignora.
+        return;
       }
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (workspaces.length >= 201) break;
+        if (!entry.isDirectory() || entry.name.startsWith('.') || IGNORED_DIRECTORY_NAMES.has(entry.name)) continue;
+        const candidate = path.join(root, entry.name);
+        try {
+          const real = await fs.realpath(candidate);
+          if (!isInside(root, real) || seen.has(real)) continue;
+          seen.add(real);
+          workspaces.push({
+            path: isPrimary ? entry.name : candidate,
+            name: entry.name,
+            canonicalPath: real,
+          });
+        } catch {
+          // Entrada inacessível: ignora.
+        }
+      }
+    };
+
+    await pushRoot(this.allowedRoot, true);
+    for (const extra of this.extraRoots) {
+      await pushRoot(extra, false);
+      if (workspaces.length >= 201) break;
     }
     return workspaces;
   }
 
-  /**
-   * Autoriza um workspace. `candidate` pode ser absoluto ou relativo à raiz
-   * permitida. O caminho retornado é canônico (realpath).
-   */
-  async authorize(candidate: string = '.'): Promise<string> {
-    if (typeof candidate !== 'string' || candidate.trim() === '' || candidate.includes('\0')) {
-      throw new AppError('WORKSPACE_INVALID', 'Workspace inválido.');
-    }
-    const resolved = path.resolve(this.allowedRoot, candidate);
-    if (!isInside(this.allowedRoot, resolved)) {
-      throw new AppError('WORKSPACE_NOT_AUTHORIZED', 'O workspace solicitado está fora do diretório autorizado.');
-    }
+  private async authorizeInside(root: string, resolved: string): Promise<string> {
     let real: string;
     try {
       real = await fs.realpath(resolved);
     } catch {
       throw new AppError('WORKSPACE_NOT_FOUND', 'Workspace não encontrado.');
     }
-    if (!isInside(this.allowedRoot, real)) {
+    if (!isInside(root, real)) {
       throw new AppError('WORKSPACE_NOT_AUTHORIZED', 'O workspace solicitado resolve para fora do diretório autorizado.');
     }
     const stat = await fs.stat(real);
@@ -132,6 +212,61 @@ export class WorkspacePolicy {
       throw new AppError('WORKSPACE_NOT_FOUND', 'Workspace não é um diretório.');
     }
     return real;
+  }
+
+  /**
+   * Autoriza um workspace. Caminhos absolutos precisam estar em qualquer raiz
+   * autorizada (principal ou explicitamente adicionada); relativos são
+   * resolvidos primeiro contra a raiz principal e depois contra as extras.
+   * O caminho retornado é canônico (realpath).
+   */
+  async authorize(candidate: string = '.'): Promise<string> {
+    if (typeof candidate !== 'string' || candidate.trim() === '' || candidate.includes('\0')) {
+      throw new AppError('WORKSPACE_INVALID', 'Workspace inválido.');
+    }
+
+    if (path.isAbsolute(candidate)) {
+      const resolved = path.resolve(candidate);
+      const root = this.allRoots().find((candidateRoot) => isInside(candidateRoot, resolved));
+      if (!root) {
+        throw new AppError(
+          'WORKSPACE_NOT_AUTHORIZED',
+          'O workspace solicitado está fora dos diretórios autorizados. Use /authorize-root para autorizar explicitamente outro diretório (ex.: a raiz do projeto).',
+        );
+      }
+      return this.authorizeInside(root, resolved);
+    }
+
+    const primaryResolved = path.resolve(this.allowedRoot, candidate);
+    const primaryInside = isInside(this.allowedRoot, primaryResolved);
+    if (primaryInside) {
+      try {
+        return await this.authorizeInside(this.allowedRoot, primaryResolved);
+      } catch (error) {
+        if ((error as AppError).code !== 'WORKSPACE_NOT_FOUND') throw error;
+        // Não existe na raiz principal: tenta as raízes extras abaixo.
+      }
+    }
+
+    let sawInside = primaryInside;
+    for (const root of this.extraRoots) {
+      const resolved = path.resolve(root, candidate);
+      if (!isInside(root, resolved)) continue;
+      sawInside = true;
+      try {
+        return await this.authorizeInside(root, resolved);
+      } catch (error) {
+        if ((error as AppError).code === 'WORKSPACE_NOT_FOUND') continue;
+        throw error;
+      }
+    }
+    if (sawInside) {
+      throw new AppError('WORKSPACE_NOT_FOUND', 'Workspace não encontrado.');
+    }
+    throw new AppError(
+      'WORKSPACE_NOT_AUTHORIZED',
+      'O workspace solicitado está fora dos diretórios autorizados. Use /authorize-root para autorizar explicitamente outro diretório (ex.: a raiz do projeto).',
+    );
   }
 
   /** Verifica novamente se um caminho canônico de workspace continua autorizado. */
