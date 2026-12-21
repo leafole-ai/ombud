@@ -32,11 +32,20 @@ export function buildContextMessages(
   }
 
   let start = history.length - kept.length;
+  // Preserva mensagens de sistema no início do recorte (ex.: resumo de
+  // compactação), mas garante que o histórico útil comece em um turno de usuário.
+  const leadingSystem: ProviderMessage[] = [];
+  while (start < history.length && history[start].role === 'system') {
+    leadingSystem.push(history[start]);
+    start += 1;
+  }
   while (start < history.length && history[start].role !== 'user') start += 1;
   if (start >= history.length) {
     const lastUser = [...history].reverse().find((message) => message.role === 'user');
-    return lastUser ? [{ role: 'system', content: systemPrompt }, lastUser] : [{ role: 'system', content: systemPrompt }];
+    return lastUser
+      ? [{ role: 'system', content: systemPrompt }, ...leadingSystem, lastUser]
+      : [{ role: 'system', content: systemPrompt }, ...leadingSystem];
   }
 
-  return [{ role: 'system', content: systemPrompt }, ...history.slice(start)];
+  return [{ role: 'system', content: systemPrompt }, ...leadingSystem, ...history.slice(start)];
 }

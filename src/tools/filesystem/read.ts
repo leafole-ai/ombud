@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import readline from 'node:readline';
 import { z } from 'zod';
 import { ToolError } from '../../shared/errors.js';
+import { loadScopedInstructions } from '../../projects/instructions.js';
 import type { ToolDefinition } from '../types.js';
 
 const schema = z.object({
@@ -35,6 +36,9 @@ export const filesystemReadTool: ToolDefinition<typeof schema> = {
   async execute(args, ctx) {
     const abs = await ctx.fs.resolveFile(args.path);
     const rel = ctx.fs.relative(abs);
+    const scopedDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    const scopedBundle = scopedDir ? await loadScopedInstructions(ctx.fs.root, scopedDir).catch(() => null) : null;
+    const scopedField = scopedBundle?.text ? { scopedInstructions: scopedBundle.text } : {};
     const stat = await fsp.stat(abs);
     if (args.startLine !== undefined && args.endLine !== undefined && args.endLine < args.startLine) {
       throw new ToolError('INVALID_RANGE', 'endLine precisa ser maior ou igual a startLine.');
@@ -55,7 +59,7 @@ export const filesystemReadTool: ToolDefinition<typeof schema> = {
     }
 
     if (stat.size === 0) {
-      return { path: rel, content: '', startLine: 1, endLine: 0, totalLines: 0, truncated: false, bytes: 0, size: 0 };
+      return { path: rel, ...scopedField, content: '', startLine: 1, endLine: 0, totalLines: 0, truncated: false, bytes: 0, size: 0 };
     }
 
     if (stat.size <= maxBytes) {
@@ -66,7 +70,7 @@ export const filesystemReadTool: ToolDefinition<typeof schema> = {
 
       if (args.startLine === undefined && args.endLine === undefined) {
         return {
-          path: rel,
+          path: rel, ...scopedField,
           content: original,
           startLine: 1,
           endLine: totalLines,
@@ -84,7 +88,7 @@ export const filesystemReadTool: ToolDefinition<typeof schema> = {
       }
       const content = lines.slice(start - 1, end).join('\n');
       return {
-        path: rel,
+        path: rel, ...scopedField,
         content,
         startLine: start,
         endLine: end,
@@ -151,7 +155,7 @@ export const filesystemReadTool: ToolDefinition<typeof schema> = {
     const content = collected.join('\n');
     const startLine = collected.length > 0 ? wantStart : 0;
     return {
-      path: rel,
+      path: rel, ...scopedField,
       content,
       startLine,
       endLine: collected.length > 0 ? wantStart + collected.length - 1 : 0,

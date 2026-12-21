@@ -12,6 +12,7 @@ import type {
   ResolvedProviderConfig,
 } from '../src/providers/types/index.js';
 import { WorkspaceFS } from '../src/security/workspace.js';
+import { defaultPermissions, type PermissionApprover, type PermissionPolicy } from '../src/permissions/permissions.js';
 import type { ToolContext } from '../src/tools/types.js';
 import type { CommandOutputRecord } from '../src/tools/terminal/types.js';
 
@@ -90,18 +91,34 @@ export interface ToolContextHarness {
 export function makeToolContext(
   app: DiamindApp,
   workspaceRoot: string,
-  options: { signal?: AbortSignal; statuses?: string[] } = {},
+  options: {
+    signal?: AbortSignal;
+    statuses?: string[];
+    mode?: ToolContext['mode'];
+    permissions?: PermissionPolicy;
+    requestPermission?: PermissionApprover;
+    allowedTools?: string[];
+    delegationDepth?: number;
+    sessionId?: string;
+  } = {},
 ): ToolContextHarness {
   const fs = new WorkspaceFS(workspaceRoot);
   const outputs = new Map<string, CommandOutputRecord>();
   const ctx: ToolContext = {
     workspaceRoot,
     workspaceName: path.basename(workspaceRoot),
+    sessionId: options.sessionId ?? 'session-test',
     fs,
     runId: 'run-test',
     signal: options.signal ?? new AbortController().signal,
     config: app.config,
     terminal: app.terminal,
+    mode: options.mode ?? 'build',
+    permissions: options.permissions ?? defaultPermissions(),
+    lsp: app.lsp,
+    allowedTools: options.allowedTools ? new Set(options.allowedTools) : undefined,
+    delegationDepth: options.delegationDepth ?? 0,
+    requestPermission: options.requestPermission ?? (async () => true),
     registerCommandOutput: (output) => {
       outputs.set(output.executionId, output);
     },

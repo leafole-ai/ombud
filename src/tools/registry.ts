@@ -1,5 +1,8 @@
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { AppError } from '../shared/errors.js';
+import { defaultPermissions } from '../permissions/permissions.js';
+import type { HookOutcome, HookRunnerContext, HookToolPayload } from '../hooks/types.js';
+import { truncateText } from '../shared/types.js';
 import type { ProviderToolDefinition } from '../providers/types/index.js';
 import type { ToolAction, ToolContext, ToolDefinition, ToolExecutionOutcome } from './types.js';
 
@@ -40,7 +43,7 @@ export class ToolRegistry {
   private readonly tools = new Map<string, ToolDefinition>();
 
   register(tool: ToolDefinition): void {
-    if (!/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(tool.name)) {
+    if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(tool.name)) {
       throw new Error(`Nome de ferramenta inválido: ${tool.name}`);
     }
     if (this.tools.has(tool.name)) throw new Error(`Ferramenta duplicada: ${tool.name}`);
@@ -49,6 +52,10 @@ export class ToolRegistry {
 
   has(name: string): boolean {
     return this.tools.has(name);
+  }
+
+  unregister(name: string): boolean {
+    return this.tools.delete(name);
   }
 
   names(): string[] {
@@ -125,6 +132,72 @@ export class ToolRegistry {
     }
     const info = { action: tool.action, title };
 
+    // Políticas aplicadas ANTES da execução (modo, agente, permissões, hooks).
+    // As proteções internas das ferramentas (workspace, sensíveis, allowlist
+    // do terminal) continuam valendo mesmo com permissão "allow".
+    if (ctx.allowedTools && !ctx.allowedTools.has(name)) {
+      return fail('TOOL_NOT_ALLOWED_FOR_AGENT', `A ferramenta "${name}" não está disponível para este agente especializado.`, undefined, info);
+    }
+    if (ctx.mode === 'plan' && (tool.action === 'write' || tool.action === 'edit' || tool.action === 'execute')) {
+      return fail(
+        'PERMISSION_DENIED_MODE',
+        `Modo plan: "${name}" pode modificar arquivos ou produzir efeitos colaterais e foi bloqueada no backend. Investigue e planeje; use /mode build para implementar.`,
+        undefined,
+        info,
+      );
+    }
+
+    const policy = ctx.permissions ?? defaultPermissions();
+    const decision = policy.get(name);
+    if (decision === 'deny') {
+      return fail('PERMISSION_DENIED', `Permissão negada para "${name}" pela política atual.`, undefined, info);
+    }
+    if (decision === 'ask') {
+      let approved = false;
+      if (ctx.requestPermission) {
+        try {
+          const previewSource = typeof rawArgs === 'string' ? rawArgs : JSON.stringify(rawArgs ?? {});
+          approved = await ctx.requestPermission({ toolName: name, title, argumentsPreview: truncateText(previewSource, 2000) });
+        } catch {
+          approved = false;
+        }
+      }
+      if (!approved) {
+        return fail('PERMISSION_DENIED_BY_USER', `A execução de "${name}" requer aprovação (permissão "ask") e não foi aprovada.`, undefined, info);
+      }
+    }
+
+    const hookCtx: HookRunnerContext = {
+      workspaceRoot: ctx.workspaceRoot,
+      sessionId: ctx.sessionId,
+      runId: ctx.runId,
+      signal: ctx.signal,
+      permissions: policy,
+      requestPermission: ctx.requestPermission,
+    };
+    const hookPayload: HookToolPayload = { toolName: name, title, args: parsed.data as Record<string, unknown> };
+    const isWriteTool = name === 'filesystem.write' || name === 'filesystem.edit';
+    const reportNotifications = (event: string, outcome: HookOutcome): void => {
+      for (const message of outcome.notifications) ctx.reportHook?.(event, message);
+    };
+
+    if (ctx.hooks) {
+      try {
+        if (ctx.hooks.beforeTool) {
+          const outcome = await ctx.hooks.beforeTool(hookCtx, hookPayload);
+          reportNotifications('before.tool', outcome);
+          if (outcome.blockedReason) return fail('HOOK_BLOCKED', outcome.blockedReason, undefined, info);
+        }
+        if (isWriteTool && ctx.hooks.beforeWrite) {
+          const outcome = await ctx.hooks.beforeWrite(hookCtx, hookPayload);
+          reportNotifications('before.write', outcome);
+          if (outcome.blockedReason) return fail('HOOK_BLOCKED', outcome.blockedReason, undefined, info);
+        }
+      } catch (error) {
+        return fail('HOOK_ERROR', `Um hook "before" falhou e a ferramenta foi bloqueada por segurança: ${(error as Error).message}`, undefined, info);
+      }
+    }
+
     const timeoutMs = tool.timeoutMs ?? ctx.config.toolTimeoutMs;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const combinedSignal = AbortSignal.any([ctx.signal, timeoutSignal]);
@@ -132,8 +205,31 @@ export class ToolRegistry {
 
     try {
       const data = await tool.execute(parsed.data, toolCtx);
+      if (ctx.hooks) {
+        try {
+          const afterPayload: HookToolPayload = { ...hookPayload, ok: true };
+          if (ctx.hooks.afterTool) reportNotifications('after.tool', await ctx.hooks.afterTool(hookCtx, afterPayload));
+          if (isWriteTool && ctx.hooks.afterWrite) reportNotifications('after.write', await ctx.hooks.afterWrite(hookCtx, afterPayload));
+        } catch {
+          // Hooks "after" não revertem a ferramenta já executada.
+        }
+      }
       return finish(true, { ok: true, ...data }, info);
     } catch (error) {
+      if (ctx.hooks) {
+        try {
+          const afterPayload: HookToolPayload = {
+            ...hookPayload,
+            ok: false,
+            errorCode: error instanceof AppError ? error.code : undefined,
+            errorMessage: error instanceof Error ? error.message : undefined,
+          };
+          if (ctx.hooks.afterTool) reportNotifications('after.tool', await ctx.hooks.afterTool(hookCtx, afterPayload));
+          if (isWriteTool && ctx.hooks.afterWrite) reportNotifications('after.write', await ctx.hooks.afterWrite(hookCtx, afterPayload));
+        } catch {
+          // ignore: preserva o erro original da ferramenta
+        }
+      }
       if (ctx.signal.aborted) {
         return fail('OPERATION_CANCELLED', 'A operação foi cancelada.', undefined, info);
       }

@@ -318,6 +318,11 @@ export class TerminalExecutor {
     );
   }
 
+  /** Atualiza a allowlist efetiva (config de projeto só pode intersectar a global). */
+  updateAllowedCommands(commands: string[]): void {
+    this.policy.setAllowedCommands(commands);
+  }
+
   async run(request: TerminalRunRequest): Promise<CommandOutputRecord> {
     if (!this.status) await this.initialize();
     const status = this.status as TerminalStatus;

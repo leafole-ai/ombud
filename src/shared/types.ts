@@ -22,6 +22,7 @@ export type AgentStatus =
   | 'modifying_file'
   | 'executing_command'
   | 'awaiting_result'
+  | 'compacting'
   | 'completed'
   | 'error'
   | 'cancelled';

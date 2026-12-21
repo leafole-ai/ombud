@@ -10,7 +10,13 @@ import { SecretBox } from './security/secrets.js';
 import { WorkspacePolicy } from './security/workspace.js';
 import { RunStore } from './sessions/run-store.js';
 import { SessionService } from './sessions/session-service.js';
+import { SettingsStore } from './database/settings.js';
 import { createToolRegistry } from './tools/builtins.js';
+import type { DelegateHost } from './tools/types.js';
+import { HookService } from './hooks/hook-service.js';
+import { SnapshotService } from './snapshots/snapshot-service.js';
+import { McpService, createMcpToolDefinition, mcpToolName, type McpToolDef } from './mcp/mcp-service.js';
+import { LspService } from './lsp/lsp-service.js';
 import { TerminalExecutor } from './tools/terminal/sandbox.js';
 
 export interface DiamindApp {
@@ -23,6 +29,11 @@ export interface DiamindApp {
   terminal: TerminalExecutor;
   toolRegistry: ReturnType<typeof createToolRegistry>;
   agentService: AgentService;
+  snapshots: SnapshotService;
+  hooks: HookService;
+  settings: SettingsStore;
+  mcp: McpService;
+  lsp: LspService;
   close(): Promise<void>;
 }
 
@@ -52,6 +63,7 @@ export async function createDiamindApp(options: { config: AppConfig; logger?: Ag
     const providerService = new ProviderService(db, secretBox, providerRegistry);
 
     const sessionService = new SessionService(db);
+    const settings = new SettingsStore(db);
     const runStore = new RunStore(db);
     const interrupted = runStore.markInterruptedRuns();
     if (interrupted > 0) logger.warn(`[diamind] ${interrupted} execução(ões) interrompida(s) no encerramento anterior foram marcadas como canceladas.`);
@@ -61,6 +73,22 @@ export async function createDiamindApp(options: { config: AppConfig; logger?: Ag
     await terminal.initialize();
 
     const toolRegistry = createToolRegistry(terminal);
+    const snapshots = new SnapshotService();
+    const hooks = new HookService(terminal);
+    const lsp = new LspService();
+    let mcpService: McpService;
+    mcpService = new McpService(settings, (serverName: string, tools: McpToolDef[], registered: boolean) => {
+      for (const tool of tools) {
+        const name = mcpToolName(serverName, tool.name);
+        if (registered) {
+          if (toolRegistry.has(name)) toolRegistry.unregister(name);
+          toolRegistry.register(createMcpToolDefinition(mcpService, serverName, tool));
+        } else {
+          toolRegistry.unregister(name);
+        }
+      }
+    });
+    const delegateHostRef: { current?: DelegateHost } = {};
     const agentService = new AgentService({
       config,
       providers: providerService,
@@ -70,7 +98,16 @@ export async function createDiamindApp(options: { config: AppConfig; logger?: Ag
       workspacePolicy,
       terminal,
       logger,
+      snapshots,
+      hooks,
+      settings,
+      lsp,
+      delegateHost: delegateHostRef,
     });
+
+    delegateHostRef.current = {
+      delegate: (request, info) => agentService.runDelegate(request, info),
+    };
 
     return {
       config,
@@ -82,8 +119,14 @@ export async function createDiamindApp(options: { config: AppConfig; logger?: Ag
       terminal,
       toolRegistry,
       agentService,
+      snapshots,
+      hooks,
+      settings,
+      mcp: mcpService,
+      lsp,
       async close() {
         agentService.cancelAll();
+        await Promise.allSettled([mcpService.stopAll(), lsp.stopAll()]);
         try {
           db.close();
         } catch {

@@ -109,7 +109,7 @@ describe('agent loop', () => {
     const workspacePath = await app.workspacePolicy.authorize('demo');
     const session = app.sessionService.create({ workspacePath });
     const { events, emit } = collectEvents();
-    await app.agentService.run({ sessionId: session.id, userContent: 'Crie um arquivo e rode o script', emit });
+    await app.agentService.run({ sessionId: session.id, userContent: 'Crie um arquivo e rode o script', emit, requestPermission: async () => true });
 
     assert.equal(events.some((event) => event.type === 'run_completed'), true);
     assert.equal(await fs.readFile(path.join(demoRoot, 'src/created.ts'), 'utf8'), 'export const created = true;\n');

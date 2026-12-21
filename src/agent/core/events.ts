@@ -17,6 +17,7 @@ export type AgentEvent =
       provider: AgentProviderInfo;
       workspace: { name: string };
       title: string;
+      mode?: 'plan' | 'build';
     }
   | { type: 'session_updated'; title: string }
   | { type: 'status'; status: AgentStatus; label: string }
@@ -43,6 +44,8 @@ export type AgentEvent =
     }
   | { type: 'run_completed'; runId: string; messageId: string; usage?: Usage; iterations: number }
   | { type: 'run_failed'; runId: string; code: string; message: string; messageId?: string }
-  | { type: 'run_cancelled'; runId: string; messageId?: string };
+  | { type: 'run_cancelled'; runId: string; messageId?: string }
+  | { type: 'hook'; event: string; message: string }
+  | { type: 'context_compacted'; level: number; beforeTokens: number; afterTokens: number; degraded: boolean; message?: string };
 
 export type AgentEventEmitter = (event: AgentEvent) => void;

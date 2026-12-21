@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { isSensitiveRelativePath } from '../../security/sensitive.js';
+import { loadScopedInstructions } from '../../projects/instructions.js';
 import { IGNORED_DIRECTORY_NAMES } from '../../security/workspace.js';
 import { truncateText } from '../../shared/types.js';
 import type { ToolDefinition } from '../types.js';
@@ -105,11 +106,13 @@ export const filesystemListTool: ToolDefinition<typeof schema> = {
       }
     }
 
+    const scoped = startRel !== '.' ? await loadScopedInstructions(ctx.fs.root, startRel).catch(() => null) : null;
     return {
       path: startRel,
       entries,
       count: entries.length,
       truncated,
+      ...(scoped?.text ? { scopedInstructions: scoped.text } : {}),
       ...(truncated ? { note: 'Limite de entradas ou profundidade atingido. Refine o caminho ou aumente o limite.' } : {}),
     };
   },

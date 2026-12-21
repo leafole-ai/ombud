@@ -10,6 +10,9 @@ export interface AppConfig {
   workspacesRoot: string;
   maxIterations: number;
   maxContextChars: number;
+  contextWindowTokens: number;
+  compactThresholdPercent: number;
+  criticalThresholdPercent: number;
   providerTimeoutMs: number;
   toolTimeoutMs: number;
   commandTimeoutMs: number;
@@ -68,6 +71,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = p
     workspacesRoot,
     maxIterations: intFromEnv(env.DIAMIND_MAX_ITERATIONS, 12, 1, 50),
     maxContextChars: intFromEnv(env.DIAMIND_MAX_CONTEXT_CHARS, 180_000, 4_000, 2_000_000),
+    contextWindowTokens: intFromEnv(env.DIAMIND_CONTEXT_WINDOW_TOKENS, 128_000, 4_000, 4_000_000),
+    compactThresholdPercent: intFromEnv(env.DIAMIND_COMPACT_THRESHOLD_PERCENT, 75, 1, 95),
+    criticalThresholdPercent: Math.max(
+      intFromEnv(env.DIAMIND_COMPACT_THRESHOLD_PERCENT, 75, 1, 95),
+      intFromEnv(env.DIAMIND_CRITICAL_THRESHOLD_PERCENT, 90, 1, 99),
+    ),
     providerTimeoutMs: intFromEnv(env.DIAMIND_PROVIDER_TIMEOUT_MS, 180_000, 5_000, 1_800_000),
     toolTimeoutMs: intFromEnv(env.DIAMIND_TOOL_TIMEOUT_MS, 60_000, 1_000, 600_000),
     commandTimeoutMs: intFromEnv(env.DIAMIND_COMMAND_TIMEOUT_MS, 30_000, 1_000, 600_000),

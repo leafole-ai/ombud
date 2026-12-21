@@ -1,13 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { Command, CommanderError } from 'commander';
 import { createDiamindApp, type DiamindApp } from '../app.js';
 import { loadConfig, type AppConfig } from '../config.js';
 import { AppError } from '../shared/errors.js';
 import { findProvider } from '../providers/service.js';
+import { loadProjectConfig } from '../projects/project-config.js';
+import type { AgentMode } from '../tools/types.js';
 import { LinePrompt, TerminalPrompt } from './editor.js';
-import { TerminalRenderer } from './render.js';
-import { executeTurn, getOrCreateSession, runInteractive } from './repl.js';
+import { JsonRunCollector, TerminalRenderer } from './render.js';
+import { buildPermissionsForWorkspace, executeTurn, getOrCreateSession, runInteractive } from './repl.js';
 
 export interface CliOptions {
   provider?: string;
@@ -15,6 +18,10 @@ export interface CliOptions {
   session?: string;
   workspace?: string;
   newSession?: boolean;
+  mode?: string;
+  yes?: boolean;
+  print?: string;
+  outputFormat?: string;
 }
 
 type CliRun = (prompt: string | undefined, options: CliOptions) => Promise<number>;
@@ -31,6 +38,10 @@ export function createProgram(version: string, run: CliRun): Command {
     .option('--session <id>', 'Continuar uma conversa existente pelo id')
     .option('--workspace <caminho>', 'Workspace autorizado (relativo à raiz ou absoluto dentro dela)')
     .option('--new-session', 'Começar uma nova conversa em vez de continuar a última')
+    .option('--mode <plan|build>', 'Modo inicial: plan (somente leitura) ou build')
+    .option('--yes', 'Aprovar automaticamente permissões "ask" nesta invocação')
+    .option('-p, --print <prompt>', 'Executar uma tarefa e sair (modo não interativo)')
+    .option('--output-format <formato>', 'Formato de saída não interativo: text (padrão) ou json')
     .addHelpText(
       'after',
       `
@@ -45,8 +56,9 @@ Na sessão interativa, use /help para ver comandos como /provider add,
 /providers, /model, /sessions, /workspace e /tools.`,
     )
     .action(async (parts: string[], options: CliOptions) => {
-      const prompt = parts.join(' ').trim();
-      process.exitCode = await run(prompt ? prompt : undefined, options);
+      const positional = parts.join(' ').trim();
+      const prompt = (options.print?.trim() ? options.print.trim() : positional) || undefined;
+      process.exitCode = await run(prompt, options);
     });
   return program;
 }
@@ -71,6 +83,14 @@ async function runWithConfig(config: AppConfig, prompt: string | undefined, opti
 
   let app: DiamindApp | undefined;
   try {
+    if (options.mode !== undefined && options.mode !== 'plan' && options.mode !== 'build') {
+      process.stderr.write(`Modo inválido: ${options.mode}. Use plan ou build.\n`);
+      return 2;
+    }
+    if (options.outputFormat !== undefined && options.outputFormat !== 'text' && options.outputFormat !== 'json') {
+      process.stderr.write(`Formato de saída inválido: ${options.outputFormat}. Use text ou json.\n`);
+      return 2;
+    }
     app = await createDiamindApp({ config, logger });
 
     let providerIdOverride: string | undefined;
@@ -116,10 +136,65 @@ async function runWithConfig(config: AppConfig, prompt: string | undefined, opti
       return 2;
     }
 
+    try {
+      await loadProjectConfig(sessionWorkspaceRoot);
+    } catch (error) {
+      process.stderr.write(`${error instanceof AppError ? error.message : (error as Error).message}\n`);
+      return 2;
+    }
+
+    const runMode = (options.mode as AgentMode | undefined) ?? undefined;
+    const effectivePermissions = await buildPermissionsForWorkspace(app, sessionWorkspaceRoot);
+
     if (prompt) {
-      const renderer = new TerminalRenderer({ output: process.stdout, statusOutput: process.stderr });
-      const outcome = await executeTurn({ app, sessionId: session.id, content: prompt, renderer });
-      renderer.dispose();
+      const useJson = options.outputFormat === 'json';
+      const collector = useJson ? new JsonRunCollector() : null;
+      const renderer = collector ?? new TerminalRenderer({ output: process.stdout, statusOutput: process.stderr });
+
+      let rl: ReturnType<typeof createInterface> | undefined;
+      let approver: ((request: { toolName: string; title: string; argumentsPreview: string }) => Promise<boolean>) | undefined;
+      if (options.yes === true) {
+        approver = async () => true;
+      } else if (!useJson && process.stdin.isTTY) {
+        rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
+        approver = async (request) => {
+          try {
+            const answer = await rl!.question(`\nPermitir ${request.toolName} — ${request.title}? [s/N]: `);
+            return /^[sSyY]/.test(answer.trim());
+          } catch {
+            return false;
+          }
+        };
+      }
+
+      let outcome;
+      try {
+        outcome = await executeTurn({
+          app,
+          sessionId: session.id,
+          content: prompt,
+          renderer,
+          mode: runMode,
+          permissions: effectivePermissions,
+          requestPermission: approver,
+        });
+      } finally {
+        rl?.close();
+        renderer.dispose();
+      }
+
+      if (useJson && collector) {
+        process.stdout.write(
+          `${JSON.stringify({
+            outcome,
+            sessionId: session.id,
+            runId: collector.runId,
+            finalText: collector.finalText,
+            tools: collector.tools,
+            ...(collector.errorMessage ? { error: collector.errorMessage } : {}),
+          })}\n`,
+        );
+      }
       return outcome === 'completed' ? 0 : outcome === 'cancelled' ? 130 : 1;
     }
 
@@ -137,6 +212,9 @@ async function runWithConfig(config: AppConfig, prompt: string | undefined, opti
           workspaceRoot: sessionWorkspaceRoot,
           providerIdOverride,
           modelIdOverride: options.model,
+          initialMode: runMode,
+          modeExplicit: runMode !== undefined,
+          autoApprove: options.yes === true,
         });
       } finally {
         editor.stop();
@@ -155,6 +233,9 @@ async function runWithConfig(config: AppConfig, prompt: string | undefined, opti
         workspaceRoot: sessionWorkspaceRoot,
         providerIdOverride,
         modelIdOverride: options.model,
+        initialMode: runMode,
+        modeExplicit: runMode !== undefined,
+        autoApprove: options.yes === true,
       });
     } finally {
       lines.close();

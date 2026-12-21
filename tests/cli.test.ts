@@ -6,7 +6,7 @@ import { after, before, describe, it } from 'node:test';
 import type { DiamindApp } from '../src/app.js';
 import { CancelledInputError, LinePrompt, TerminalPrompt } from '../src/cli/editor.js';
 import { createProgram } from '../src/cli/main.js';
-import { TerminalRenderer } from '../src/cli/render.js';
+import { JsonRunCollector, TerminalRenderer } from '../src/cli/render.js';
 import { executeTurn, getOrCreateSession } from '../src/cli/repl.js';
 import type { MessageRecord } from '../src/sessions/types.js';
 import {
@@ -153,7 +153,36 @@ describe('cli program', () => {
     assert.match(help, /--model/);
     assert.match(help, /--session/);
     assert.match(help, /--version/);
+    assert.match(help, /--print/);
+    assert.match(help, /--output-format/);
     assert.match(help, /Usage: diamind/);
+  });
+
+  it('parses -p/--print with output format and --yes', async () => {
+    let capturedPrompt: string | undefined;
+    let capturedOptions: { outputFormat?: string; yes?: boolean } | undefined;
+    const program = createProgram('0.1.0', async (prompt, opts) => {
+      capturedPrompt = prompt;
+      capturedOptions = opts;
+      return 0;
+    });
+    await program.parseAsync(['-p', 'Explique o projeto', '--output-format', 'json', '--yes'], { from: 'user' });
+    assert.equal(capturedPrompt, 'Explique o projeto');
+    assert.equal(capturedOptions?.outputFormat, 'json');
+    assert.equal(capturedOptions?.yes, true);
+  });
+
+  it('JsonRunCollector captures final text and tool outcomes', () => {
+    const collector = new JsonRunCollector();
+    collector.handle({ type: 'run_started', runId: 'r1', sessionId: 's1', provider: { id: null, name: 'Fake', modelId: 'm' }, workspace: { name: 'demo' }, title: 't' });
+    collector.handle({ type: 'tool_started', toolCallId: 'c1', executionId: 'e1', name: 'filesystem.read', action: 'read', title: 'Lendo a.txt', argumentsPreview: '{}' });
+    collector.handle({ type: 'tool_completed', toolCallId: 'c1', executionId: 'e1', name: 'filesystem.read', ok: true, result: { ok: true }, durationMs: 7 });
+    collector.handle({ type: 'assistant_completed', message: fakeMessage('resposta final json', 'm9') });
+    collector.handle({ type: 'run_completed', runId: 'r1', messageId: 'm9', iterations: 2 });
+    collector.dispose();
+    assert.equal(collector.runId, 'r1');
+    assert.equal(collector.finalText, 'resposta final json');
+    assert.deepEqual(collector.tools, [{ name: 'filesystem.read', title: 'Lendo a.txt', ok: true, durationMs: 7 }]);
   });
 });
 

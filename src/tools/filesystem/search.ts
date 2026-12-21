@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { isSensitiveRelativePath } from '../../security/sensitive.js';
+import { loadScopedInstructions } from '../../projects/instructions.js';
 import { IGNORED_DIRECTORY_NAMES, isInside } from '../../security/workspace.js';
 import { ToolError } from '../../shared/errors.js';
 import { truncateText } from '../../shared/types.js';
@@ -147,8 +148,10 @@ export const filesystemSearchTool: ToolDefinition<typeof schema> = {
       }
     }
 
+    const scoped = startRel !== '.' ? await loadScopedInstructions(ctx.fs.root, startRel).catch(() => null) : null;
     return {
       path: startRel,
+      ...(scoped?.text ? { scopedInstructions: scoped.text } : {}),
       query: args.query,
       regex: args.regex,
       caseSensitive: args.caseSensitive,

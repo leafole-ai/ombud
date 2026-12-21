@@ -181,6 +181,14 @@ export class CommandPolicy {
     return [...this.allowed].sort();
   }
 
+  setAllowedCommands(commands: string[]): void {
+    this.allowed.clear();
+    for (const command of commands) {
+      const normalized = command.trim().toLowerCase();
+      if (normalized) this.allowed.add(normalized);
+    }
+  }
+
   evaluate(command: string): EvaluatedCommand {
     const tokens = tokenizeCommand(command);
     if (tokens.length === 0) throw new AppError('COMMAND_EMPTY', 'Informe um comando para executar.');
