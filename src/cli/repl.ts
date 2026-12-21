@@ -861,7 +861,7 @@ async function handleSlashCommand(ctx: SlashContext, rawLine: string): Promise<b
         output.write(
           skills.length > 0
             ? `Skills:\n${skills.map((skill) => `  ${skill.name} [${skill.scope}] — ${skill.description}${state.activeSkills.includes(skill.name) ? ' (ativa)' : ''}`).join('\n')}\n`
-            : 'Nenhuma skill descoberta (.diamind/skills).\n',
+            : 'Nenhuma skill descoberta (.ombud/skills).\n',
         );
         return false;
       }
@@ -1062,7 +1062,7 @@ export async function runInteractive(options: RunInteractiveOptions): Promise<vo
   const terminal = app.terminal.getStatus();
 
   output.write('\n');
-  output.write(`${renderer.accent('◆')} ${renderer.bold('Diamind')} ${renderer.dim('— Leafole AI · agente de programação')}\n`);
+  output.write(`${renderer.accent('◆')} ${renderer.bold('Ombud')} ${renderer.dim('— Leafole AI · agente de programação')}\n`);
   output.write(`${renderer.dim('Workspace:')} ${path.basename(state.workspaceRoot)} (${state.workspaceRoot})\n`);
   output.write(`${renderer.dim('Provedor:')}  ${currentProviderLabel(app, state)}\n`);
   output.write(`${renderer.dim('Sessão:')}    ${state.session.title} (${state.session.id.slice(0, 8)})\n`);

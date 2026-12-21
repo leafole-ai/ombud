@@ -3,7 +3,7 @@ import { ToolError } from '../../shared/errors.js';
 import type { ToolDefinition } from '../types.js';
 
 const schema = z.object({
-  agent: z.string().min(1).max(80).describe('Specialized agent name: explore, reviewer, builder, or a custom agent from .diamind/agents.'),
+  agent: z.string().min(1).max(80).describe('Specialized agent name: explore, reviewer, builder, or a custom agent from .ombud/agents.'),
   task: z.string().min(1).max(10_000).describe('Self-contained task for the subagent (it does not see this conversation).'),
 });
 
@@ -12,7 +12,7 @@ export const MAX_DELEGATION_DEPTH = 1;
 export const agentDelegateTool: ToolDefinition<typeof schema> = {
   name: 'agent.delegate',
   description:
-    'Delegates a self-contained task to a specialized subagent (explore, reviewer, builder or custom .diamind/agents/*.md). The subagent runs in an isolated child session with its own mode, tools, limits and optional model, and returns a summary. Depth is limited to 1: subagents cannot delegate further.',
+    'Delegates a self-contained task to a specialized subagent (explore, reviewer, builder or custom .ombud/agents/*.md). The subagent runs in an isolated child session with its own mode, tools, limits and optional model, and returns a summary. Depth is limited to 1: subagents cannot delegate further.',
   action: 'execute',
   schema,
   timeoutMs: 240_000,

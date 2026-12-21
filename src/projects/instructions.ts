@@ -14,13 +14,32 @@ export interface InstructionBundle {
   sources: InstructionSource[];
 }
 
-/** Ordem dentro de cada diretório: DIAMIND.md depois de AGENTS.md (precedência maior por último). */
-const FILE_NAMES = ['AGENTS.md', 'DIAMIND.md'] as const;
+/** Ordem dentro de cada diretório: AGENTS.md, DIAMIND.md (legado), OMBUD.md (maior precedência por último). */
+const FILE_NAMES = ['AGENTS.md', 'DIAMIND.md', 'OMBUD.md'] as const;
 const MAX_PER_FILE_CHARS = 6_000;
 const MAX_TOTAL_CHARS = 24_000;
 
 export function defaultHomeDir(): string {
-  return process.env.DIAMIND_HOME?.trim() || os.homedir();
+  return process.env.OMBUD_HOME?.trim() || process.env.DIAMIND_HOME?.trim() || os.homedir();
+}
+
+async function fileExists(candidate: string): Promise<boolean> {
+  try {
+    return (await fs.stat(candidate)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Diretório global efetivo: `~/.ombud` se tiver arquivos, senão o legado `~/.diamind`. */
+async function globalInstructionsDir(homeDir: string): Promise<string> {
+  for (const dirName of ['.ombud', '.diamind'] as const) {
+    const dir = path.join(homeDir, dirName);
+    for (const name of FILE_NAMES) {
+      if (await fileExists(path.join(dir, name))) return dir;
+    }
+  }
+  return path.join(homeDir, '.ombud');
 }
 
 async function readInstructionFile(absolutePath: string): Promise<string | null> {
@@ -51,16 +70,16 @@ async function collectFromDir(dir: string, scope: InstructionScope, sections: st
 
 /**
  * Instruções persistentes de escopo amplo: globais do usuário
- * (`~/.diamind/AGENTS.md`, `~/.diamind/DIAMIND.md`) e do projeto
- * (raiz do workspace). Ordem de precedência crescente: global → projeto.
- * Arquivos de subdiretórios são carregados sob demanda pelas ferramentas
- * via `loadScopedInstructions` (escopo local).
+ * (`~/.ombud/AGENTS.md|DIAMIND.md|OMBUD.md`, com fallback legado para
+ * `~/.diamind/`) e do projeto (raiz do workspace). Ordem de precedência
+ * crescente: global → projeto. Arquivos de subdiretórios são carregados sob
+ * demanda pelas ferramentas via `loadScopedInstructions` (escopo local).
  */
 export async function loadInstructionBundle(workspaceRoot: string, homeDir: string = defaultHomeDir()): Promise<InstructionBundle> {
   const sections: string[] = [];
   const sources: InstructionSource[] = [];
   const budget = { remaining: MAX_TOTAL_CHARS };
-  await collectFromDir(path.join(homeDir, '.diamind'), 'global', sections, sources, budget);
+  await collectFromDir(await globalInstructionsDir(homeDir), 'global', sections, sources, budget);
   await collectFromDir(workspaceRoot, 'project', sections, sources, budget);
   return { text: sections.join('\n\n'), sources };
 }

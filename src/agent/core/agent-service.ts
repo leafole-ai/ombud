@@ -251,7 +251,7 @@ export class AgentService {
       ].join('\n');
       const response = await adapter.chat(capped, {
         messages: [
-          { role: 'system', content: 'Você é o compactador de contexto do Diamind. Responda somente JSON válido.' },
+          { role: 'system', content: 'Você é o compactador de contexto do Ombud. Responda somente JSON válido.' },
           { role: 'user', content: promptText },
         ],
         tools: [],
@@ -835,7 +835,7 @@ export class AgentService {
           let message = 'Falha ao consultar o provedor de IA.';
           if (timeoutSignal.aborted) {
             code = 'PROVIDER_TIMEOUT';
-            message = `O provedor não respondeu dentro de ${Math.round(config.providerTimeoutMs / 1000)}s. Tente novamente ou aumente DIAMIND_PROVIDER_TIMEOUT_MS.`;
+            message = `O provedor não respondeu dentro de ${Math.round(config.providerTimeoutMs / 1000)}s. Tente novamente ou aumente OMBUD_PROVIDER_TIMEOUT_MS.`;
           } else if (error instanceof AppError) {
             code = error.code;
             message = error.message;
@@ -868,7 +868,7 @@ export class AgentService {
           }
           failRun(
             'ITERATION_LIMIT',
-            `o limite de ${maxIterations} iterações foi atingido antes de a tarefa ser concluída. Divida a tarefa em partes menores ou aumente DIAMIND_MAX_ITERATIONS.`,
+            `o limite de ${maxIterations} iterações foi atingido antes de a tarefa ser concluída. Divida a tarefa em partes menores ou aumente OMBUD_MAX_ITERATIONS.`,
           );
           return;
         }

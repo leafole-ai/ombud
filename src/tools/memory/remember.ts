@@ -15,7 +15,7 @@ const schema = z.object({
 export const memoryRememberTool: ToolDefinition<typeof schema> = {
   name: 'memory.remember',
   description:
-    'Persists a durable fact in the project memory (.diamind/memory/<topic>.md) for future sessions. Use only for stable decisions, conventions, architecture notes or known problems — never dump whole conversations. Duplicates are detected. Subject to the memory.remember permission.',
+    'Persists a durable fact in the project memory (.ombud/memory/<topic>.md) for future sessions. Use only for stable decisions, conventions, architecture notes or known problems — never dump whole conversations. Duplicates are detected. Subject to the memory.remember permission.',
   action: 'write',
   schema,
   summarize: (args) => `Memorizando em "${args.topic}"`,
@@ -23,7 +23,7 @@ export const memoryRememberTool: ToolDefinition<typeof schema> = {
     const result = await rememberInProject(ctx.fs.root, { topic: args.topic, content: args.content, source: args.source });
     return {
       topic: result.topic,
-      path: `.diamind/memory/${result.topic}.md`,
+      path: `.ombud/memory/${result.topic}.md`,
       added: result.added,
       ...(result.added ? {} : { note: 'Esta informação já estava na memória deste tópico.' }),
     };

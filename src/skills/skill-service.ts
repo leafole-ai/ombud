@@ -19,7 +19,26 @@ interface ParsedSkill extends SkillSummary {
 }
 
 function defaultHomeDir(): string {
-  return process.env.DIAMIND_HOME?.trim() || os.homedir();
+  return process.env.OMBUD_HOME?.trim() || process.env.DIAMIND_HOME?.trim() || os.homedir();
+}
+
+async function firstExistingDir(candidates: string[]): Promise<string> {
+  for (const candidate of candidates) {
+    try {
+      if ((await fs.stat(candidate)).isDirectory()) return candidate;
+    } catch {
+      // próximo candidato
+    }
+  }
+  return candidates[0];
+}
+
+function projectSkillsDir(workspaceRoot: string): string[] {
+  return [path.join(workspaceRoot, '.ombud', 'skills'), path.join(workspaceRoot, '.diamind', 'skills')];
+}
+
+function globalSkillsDir(homeDir: string): string[] {
+  return [path.join(homeDir, '.ombud', 'skills'), path.join(homeDir, '.diamind', 'skills')];
 }
 
 function parseFrontmatter(content: string): { meta: Record<string, string>; body: string } {
@@ -69,13 +88,14 @@ async function readSkillDir(dir: string, scope: 'project' | 'global'): Promise<P
 }
 
 /**
- * Descobre skills do projeto (`.diamind/skills/<nome>/SKILL.md`, precedência)
- * e globais (`~/.diamind/skills/`). Retorna apenas metadados: o corpo é
- * carregado sob demanda com `loadSkill`.
+ * Descobre skills do projeto (`.ombud/skills/<nome>/SKILL.md`, precedência;
+ * legado `.diamind/skills/` como fallback integral) e globais
+ * (`~/.ombud/skills/`, legado `~/.diamind/skills/`). Retorna apenas
+ * metadados: o corpo é carregado sob demanda com `loadSkill`.
  */
 export async function discoverSkills(workspaceRoot: string, homeDir: string = defaultHomeDir()): Promise<SkillSummary[]> {
-  const project = await readSkillDir(path.join(workspaceRoot, '.diamind', 'skills'), 'project');
-  const global = await readSkillDir(path.join(homeDir, '.diamind', 'skills'), 'global');
+  const project = await readSkillDir(await firstExistingDir(projectSkillsDir(workspaceRoot)), 'project');
+  const global = await readSkillDir(await firstExistingDir(globalSkillsDir(homeDir)), 'global');
   const byName = new Map<string, SkillSummary>();
   for (const skill of global) byName.set(skill.name, skill);
   for (const skill of project) byName.set(skill.name, skill);
@@ -91,8 +111,8 @@ export async function discoverSkills(workspaceRoot: string, homeDir: string = de
 
 export async function loadSkill(workspaceRoot: string, name: string, homeDir: string = defaultHomeDir()): Promise<LoadedSkill | null> {
   const parsed: ParsedSkill[] = [
-    ...(await readSkillDir(path.join(workspaceRoot, '.diamind', 'skills'), 'project')),
-    ...(await readSkillDir(path.join(homeDir, '.diamind', 'skills'), 'global')),
+    ...(await readSkillDir(await firstExistingDir(projectSkillsDir(workspaceRoot)), 'project')),
+    ...(await readSkillDir(await firstExistingDir(globalSkillsDir(homeDir)), 'global')),
   ];
   const found = parsed.find((skill) => skill.name === name) ?? parsed.find((skill) => skill.name.toLowerCase() === name.trim().toLowerCase());
   if (!found) return null;

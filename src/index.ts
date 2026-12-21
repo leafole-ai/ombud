@@ -6,6 +6,6 @@ main()
     process.exitCode = code;
   })
   .catch((error) => {
-    console.error(`[diamind] erro fatal: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`[ombud] erro fatal: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
   });

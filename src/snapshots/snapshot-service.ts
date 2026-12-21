@@ -63,11 +63,16 @@ function changedPaths(before: Manifest, after: Manifest, skipped: Set<string>): 
  * Checkpoints locais de arquivos (sem depender de Git).
  *
  * Antes da primeira mutação de uma execução, captura um manifesto do
- * workspace (caminho → SHA-256, com blobs em `.diamind/snapshots/blobs/`).
+ * workspace (caminho → SHA-256, com blobs em `.ombud/snapshots/blobs/`).
  * Ao final, se algo mudou, persiste o checkpoint com before/after.
  * Undo/redo/rewind restauram somente arquivos cujo estado atual ainda é o
- * esperado; alterações externas posteriores viram conflito e nunca são
- * sobrescritas silenciosamente.
+ * esperado; alterações externas posteriores viram conflito e a restauração
+ * é transacional (havendo conflito, nada é aplicado).
+ *
+ * Compatibilidade: checkpoints gravados por instalações anteriores em
+ * `.diamind/snapshots/` continuam listáveis/restauráveis (fallback por
+ * sessão, sem misturar os dois diretórios). Novos checkpoints vão para
+ * `.ombud/snapshots/`.
  */
 export class SnapshotService {
   constructor(
@@ -76,25 +81,29 @@ export class SnapshotService {
     private readonly maxTotalBytes: number = DEFAULT_MAX_TOTAL_BYTES,
   ) {}
 
-  private snapshotsRoot(workspaceRoot: string): string {
+  private primaryDir(workspaceRoot: string): string {
+    return path.join(workspaceRoot, '.ombud', 'snapshots');
+  }
+
+  private legacyDir(workspaceRoot: string): string {
     return path.join(workspaceRoot, '.diamind', 'snapshots');
   }
 
-  private blobsDir(workspaceRoot: string): string {
-    return path.join(this.snapshotsRoot(workspaceRoot), 'blobs');
+  private blobsDir(snapDir: string): string {
+    return path.join(snapDir, 'blobs');
   }
 
-  private checkpointsDir(workspaceRoot: string): string {
-    return path.join(this.snapshotsRoot(workspaceRoot), 'checkpoints');
+  private checkpointsDir(snapDir: string): string {
+    return path.join(snapDir, 'checkpoints');
   }
 
-  private indexPath(workspaceRoot: string): string {
-    return path.join(this.snapshotsRoot(workspaceRoot), 'index.json');
+  private indexPath(snapDir: string): string {
+    return path.join(snapDir, 'index.json');
   }
 
-  private async storeBlob(workspaceRoot: string, content: Buffer): Promise<string> {
+  private async storeBlob(snapDir: string, content: Buffer): Promise<string> {
     const sha = crypto.createHash('sha256').update(content).digest('hex');
-    const dir = this.blobsDir(workspaceRoot);
+    const dir = this.blobsDir(snapDir);
     await fs.mkdir(dir, { recursive: true });
     const target = path.join(dir, sha);
     try {
@@ -110,15 +119,16 @@ export class SnapshotService {
     }
   }
 
-  private async readBlob(workspaceRoot: string, sha: string): Promise<Buffer | null> {
+  private async readBlob(snapDir: string, sha: string): Promise<Buffer | null> {
     try {
-      return await fs.readFile(path.join(this.blobsDir(workspaceRoot), sha));
+      return await fs.readFile(path.join(this.blobsDir(snapDir), sha));
     } catch {
       return null;
     }
   }
 
   async scan(workspaceRoot: string): Promise<ScanResult> {
+    const snapDir = this.primaryDir(workspaceRoot);
     const manifest: Manifest = {};
     const skippedPaths: string[] = [];
     let complete = true;
@@ -139,7 +149,7 @@ export class SnapshotService {
         const rel = toPosix(path.relative(workspaceRoot, abs));
         if (entry.isSymbolicLink()) continue;
         if (entry.isDirectory()) {
-          if (entry.name === '.diamind' || IGNORED_DIRECTORY_NAMES.has(entry.name)) continue;
+          if (entry.name === '.diamind' || entry.name === '.ombud' || IGNORED_DIRECTORY_NAMES.has(entry.name)) continue;
           queue.push(abs);
           continue;
         }
@@ -169,7 +179,7 @@ export class SnapshotService {
           continue;
         }
         totalBytes += content.length;
-        manifest[rel] = await this.storeBlob(workspaceRoot, content);
+        manifest[rel] = await this.storeBlob(snapDir, content);
       }
     }
     return { manifest, skippedPaths, complete };
@@ -189,8 +199,9 @@ export class SnapshotService {
     };
   }
 
-  /** Persiste o checkpoint se a execução alterou arquivos. Retorna null se nada mudou. */
+  /** Persiste o checkpoint (sempre no diretório novo) se a execução alterou arquivos. */
   async finalize(workspaceRoot: string, draft: DraftCheckpoint): Promise<Checkpoint | null> {
+    const snapDir = this.primaryDir(workspaceRoot);
     const afterScan = await this.scan(workspaceRoot);
     const skipped = new Set([...draft.skippedPaths, ...afterScan.skippedPaths]);
     if (changedPaths(draft.before, afterScan.manifest, skipped).length === 0) return null;
@@ -206,38 +217,54 @@ export class SnapshotService {
       skippedPaths: [...skipped].sort(),
       complete: draft.complete && afterScan.complete,
     };
-    await fs.mkdir(this.checkpointsDir(workspaceRoot), { recursive: true });
-    await fs.writeFile(path.join(this.checkpointsDir(workspaceRoot), `${checkpoint.id}.json`), JSON.stringify(checkpoint, null, 2), 'utf8');
+    await fs.mkdir(this.checkpointsDir(snapDir), { recursive: true });
+    await fs.writeFile(path.join(this.checkpointsDir(snapDir), `${checkpoint.id}.json`), JSON.stringify(checkpoint, null, 2), 'utf8');
 
-    const index = await this.loadIndex(workspaceRoot);
+    const index = await this.loadIndex(snapDir);
     const sessionIndex = index[draft.sessionId] ?? { checkpoints: [], pointer: 0 };
     // Uma nova execução após undo descarta o ramo de redo.
     sessionIndex.checkpoints = sessionIndex.checkpoints.slice(0, sessionIndex.pointer);
     sessionIndex.checkpoints.push(checkpoint.id);
     sessionIndex.pointer = sessionIndex.checkpoints.length;
     index[draft.sessionId] = sessionIndex;
-    await this.saveIndex(workspaceRoot, index);
+    await this.saveIndex(snapDir, index);
     return checkpoint;
   }
 
+  /** Resolve o diretório de snapshots da sessão: novo primeiro, legado como fallback integral. */
+  private async resolveSessionDir(
+    workspaceRoot: string,
+    sessionId: string,
+  ): Promise<{ snapDir: string; index: Record<string, SessionIndex>; sessionIndex: SessionIndex } | null> {
+    const primary = this.primaryDir(workspaceRoot);
+    const primaryIndex = await this.loadIndex(primary);
+    if (primaryIndex[sessionId]) {
+      return { snapDir: primary, index: primaryIndex, sessionIndex: primaryIndex[sessionId] };
+    }
+    const legacy = this.legacyDir(workspaceRoot);
+    const legacyIndex = await this.loadIndex(legacy);
+    if (legacyIndex[sessionId]) {
+      return { snapDir: legacy, index: legacyIndex, sessionIndex: legacyIndex[sessionId] };
+    }
+    return null;
+  }
+
   async list(workspaceRoot: string, sessionId: string): Promise<Array<{ checkpoint: Checkpoint; applied: boolean }>> {
-    const index = await this.loadIndex(workspaceRoot);
-    const sessionIndex = index[sessionId];
-    if (!sessionIndex) return [];
+    const resolved = await this.resolveSessionDir(workspaceRoot, sessionId);
+    if (!resolved) return [];
     const result: Array<{ checkpoint: Checkpoint; applied: boolean }> = [];
-    for (let position = 0; position < sessionIndex.checkpoints.length; position++) {
-      const checkpoint = await this.loadCheckpoint(workspaceRoot, sessionIndex.checkpoints[position]);
-      if (checkpoint) result.push({ checkpoint, applied: position < sessionIndex.pointer });
+    for (let position = 0; position < resolved.sessionIndex.checkpoints.length; position++) {
+      const checkpoint = await this.loadCheckpoint(resolved.snapDir, resolved.sessionIndex.checkpoints[position]);
+      if (checkpoint) result.push({ checkpoint, applied: position < resolved.sessionIndex.pointer });
     }
     return result;
   }
 
   async undo(workspaceRoot: string, sessionId: string): Promise<RestoreResult | null> {
-    const index = await this.loadIndex(workspaceRoot);
-    const sessionIndex = index[sessionId];
-    if (!sessionIndex || sessionIndex.pointer <= 0) return null;
-    const checkpointId = sessionIndex.checkpoints[sessionIndex.pointer - 1];
-    const checkpoint = await this.loadCheckpoint(workspaceRoot, checkpointId);
+    const resolved = await this.resolveSessionDir(workspaceRoot, sessionId);
+    if (!resolved || resolved.sessionIndex.pointer <= 0) return null;
+    const checkpointId = resolved.sessionIndex.checkpoints[resolved.sessionIndex.pointer - 1];
+    const checkpoint = await this.loadCheckpoint(resolved.snapDir, checkpointId);
     if (!checkpoint) return null;
     const skipped = new Set(checkpoint.skippedPaths);
     const paths = changedPaths(checkpoint.before, checkpoint.after, skipped);
@@ -247,21 +274,20 @@ export class SnapshotService {
       expected[entry] = checkpoint.after[entry];
       desired[entry] = checkpoint.before[entry];
     }
-    const applied = await this.applyTransition(workspaceRoot, expected, desired);
+    const applied = await this.applyTransition(workspaceRoot, resolved.snapDir, expected, desired);
     if (applied.conflicts.length === 0) {
-      sessionIndex.pointer -= 1;
-      index[sessionId] = sessionIndex;
-      await this.saveIndex(workspaceRoot, index);
+      resolved.sessionIndex.pointer -= 1;
+      resolved.index[sessionId] = resolved.sessionIndex;
+      await this.saveIndex(resolved.snapDir, resolved.index);
     }
     return { checkpointId, ...applied };
   }
 
   async redo(workspaceRoot: string, sessionId: string): Promise<RestoreResult | null> {
-    const index = await this.loadIndex(workspaceRoot);
-    const sessionIndex = index[sessionId];
-    if (!sessionIndex || sessionIndex.pointer >= sessionIndex.checkpoints.length) return null;
-    const checkpointId = sessionIndex.checkpoints[sessionIndex.pointer];
-    const checkpoint = await this.loadCheckpoint(workspaceRoot, checkpointId);
+    const resolved = await this.resolveSessionDir(workspaceRoot, sessionId);
+    if (!resolved || resolved.sessionIndex.pointer >= resolved.sessionIndex.checkpoints.length) return null;
+    const checkpointId = resolved.sessionIndex.checkpoints[resolved.sessionIndex.pointer];
+    const checkpoint = await this.loadCheckpoint(resolved.snapDir, checkpointId);
     if (!checkpoint) return null;
     const skipped = new Set(checkpoint.skippedPaths);
     const paths = changedPaths(checkpoint.before, checkpoint.after, skipped);
@@ -271,27 +297,26 @@ export class SnapshotService {
       expected[entry] = checkpoint.before[entry];
       desired[entry] = checkpoint.after[entry];
     }
-    const applied = await this.applyTransition(workspaceRoot, expected, desired);
+    const applied = await this.applyTransition(workspaceRoot, resolved.snapDir, expected, desired);
     if (applied.conflicts.length === 0) {
-      sessionIndex.pointer += 1;
-      index[sessionId] = sessionIndex;
-      await this.saveIndex(workspaceRoot, index);
+      resolved.sessionIndex.pointer += 1;
+      resolved.index[sessionId] = resolved.sessionIndex;
+      await this.saveIndex(resolved.snapDir, resolved.index);
     }
     return { checkpointId, ...applied };
   }
 
   /** Volta ao estado anterior ao checkpoint informado (desfaz ele e os posteriores aplicados). */
   async rewindTo(workspaceRoot: string, sessionId: string, checkpointId: string): Promise<RestoreResult | null> {
-    const index = await this.loadIndex(workspaceRoot);
-    const sessionIndex = index[sessionId];
-    if (!sessionIndex) return null;
-    const targetIndex = sessionIndex.checkpoints.indexOf(checkpointId);
-    if (targetIndex < 0 || targetIndex >= sessionIndex.pointer) return null;
+    const resolved = await this.resolveSessionDir(workspaceRoot, sessionId);
+    if (!resolved) return null;
+    const targetIndex = resolved.sessionIndex.checkpoints.indexOf(checkpointId);
+    if (targetIndex < 0 || targetIndex >= resolved.sessionIndex.pointer) return null;
 
     const expected: Record<string, string | undefined> = {};
     const desired: Record<string, string | undefined> = {};
-    for (let position = targetIndex; position < sessionIndex.pointer; position++) {
-      const checkpoint = await this.loadCheckpoint(workspaceRoot, sessionIndex.checkpoints[position]);
+    for (let position = targetIndex; position < resolved.sessionIndex.pointer; position++) {
+      const checkpoint = await this.loadCheckpoint(resolved.snapDir, resolved.sessionIndex.checkpoints[position]);
       if (!checkpoint) continue;
       const skipped = new Set(checkpoint.skippedPaths);
       for (const entry of changedPaths(checkpoint.before, checkpoint.after, skipped)) {
@@ -299,11 +324,11 @@ export class SnapshotService {
         expected[entry] = checkpoint.after[entry];
       }
     }
-    const applied = await this.applyTransition(workspaceRoot, expected, desired);
+    const applied = await this.applyTransition(workspaceRoot, resolved.snapDir, expected, desired);
     if (applied.conflicts.length === 0) {
-      sessionIndex.pointer = targetIndex;
-      index[sessionId] = sessionIndex;
-      await this.saveIndex(workspaceRoot, index);
+      resolved.sessionIndex.pointer = targetIndex;
+      resolved.index[sessionId] = resolved.sessionIndex;
+      await this.saveIndex(resolved.snapDir, resolved.index);
     }
     return { checkpointId, ...applied };
   }
@@ -323,6 +348,7 @@ export class SnapshotService {
 
   private async applyTransition(
     workspaceRoot: string,
+    snapDir: string,
     expected: Record<string, string | undefined>,
     desired: Record<string, string | undefined>,
   ): Promise<{ restored: string[]; deleted: string[]; conflicts: string[] }> {
@@ -337,7 +363,7 @@ export class SnapshotService {
       }
       const target = desired[relativePath];
       if (target !== undefined) {
-        const content = await this.readBlob(workspaceRoot, target);
+        const content = await this.readBlob(snapDir, target);
         if (!content) conflicts.push(relativePath);
         else blobs.set(relativePath, content);
       }
@@ -366,18 +392,18 @@ export class SnapshotService {
     return { restored, deleted, conflicts };
   }
 
-  private async loadCheckpoint(workspaceRoot: string, id: string): Promise<Checkpoint | null> {
+  private async loadCheckpoint(snapDir: string, id: string): Promise<Checkpoint | null> {
     try {
-      const text = await fs.readFile(path.join(this.checkpointsDir(workspaceRoot), `${id}.json`), 'utf8');
+      const text = await fs.readFile(path.join(this.checkpointsDir(snapDir), `${id}.json`), 'utf8');
       return JSON.parse(text) as Checkpoint;
     } catch {
       return null;
     }
   }
 
-  private async loadIndex(workspaceRoot: string): Promise<Record<string, SessionIndex>> {
+  private async loadIndex(snapDir: string): Promise<Record<string, SessionIndex>> {
     try {
-      const text = await fs.readFile(this.indexPath(workspaceRoot), 'utf8');
+      const text = await fs.readFile(this.indexPath(snapDir), 'utf8');
       const parsed = JSON.parse(text) as unknown;
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, SessionIndex>) : {};
     } catch {
@@ -385,8 +411,8 @@ export class SnapshotService {
     }
   }
 
-  private async saveIndex(workspaceRoot: string, index: Record<string, SessionIndex>): Promise<void> {
-    await fs.mkdir(this.snapshotsRoot(workspaceRoot), { recursive: true });
-    await fs.writeFile(this.indexPath(workspaceRoot), JSON.stringify(index, null, 2), 'utf8');
+  private async saveIndex(snapDir: string, index: Record<string, SessionIndex>): Promise<void> {
+    await fs.mkdir(snapDir, { recursive: true });
+    await fs.writeFile(this.indexPath(snapDir), JSON.stringify(index, null, 2), 'utf8');
   }
 }

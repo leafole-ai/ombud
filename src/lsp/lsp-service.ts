@@ -263,7 +263,7 @@ async function findTypeScriptServer(workspaceRoot: string): Promise<LspServerCon
 }
 
 /**
- * Cliente LSP mínimo e modular. Servidor por extensão vem de `diamind.json`
+ * Cliente LSP mínimo e modular. Servidor por extensão vem de `ombud.json`
  * (`lsp`) ou, para TS/JS, do `typescript-language-server` local/PATH.
  * Nenhum servidor é exigido na instalação básica: sem servidor configurado,
  * as ferramentas retornam um erro estruturado claro.
@@ -290,7 +290,7 @@ export class LspService {
     }
     throw new AppError(
       'LSP_SERVER_NOT_CONFIGURED',
-      `Nenhum servidor LSP configurado para arquivos "${extension}". Configure "lsp" no diamind.json ou instale typescript-language-server para TS/JS.`,
+      `Nenhum servidor LSP configurado para arquivos "${extension}". Configure "lsp" no ombud.json ou instale typescript-language-server para TS/JS.`,
     );
   }
 

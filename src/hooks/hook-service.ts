@@ -15,6 +15,7 @@ import type {
 
 interface CacheEntry {
   mtimeMs: number;
+  fileName: string;
   hooks: HookConfig;
 }
 
@@ -36,7 +37,7 @@ function expandTemplate(text: string, payload?: HookToolPayload | Record<string,
 }
 
 /**
- * Hooks configurados em `diamind.json` (campo `hooks`).
+ * Hooks configurados em `ombud.json` (campo `hooks`; `diamind.json` legado é aceito).
  * - log/notify: viram notificações exibidas na CLI (não executam nada);
  * - command: executado pelo TerminalExecutor (allowlist do usuário + política
  *   de permissões da sessão; `ask` exige aprovação pelo approver);
@@ -55,15 +56,19 @@ export class HookService implements HookRunner {
   }
 
   async hooksFor(workspaceRoot: string): Promise<HookConfig> {
-    const file = path.join(workspaceRoot, 'diamind.json');
     let mtimeMs = 0;
-    try {
-      mtimeMs = (await fs.stat(file)).mtimeMs;
-    } catch {
-      mtimeMs = 0;
+    let fileName = '';
+    for (const name of ['ombud.json', 'diamind.json'] as const) {
+      try {
+        mtimeMs = (await fs.stat(path.join(workspaceRoot, name))).mtimeMs;
+        fileName = name;
+        break;
+      } catch {
+        // próximo candidato
+      }
     }
     const cached = this.cache.get(workspaceRoot);
-    if (cached && cached.mtimeMs === mtimeMs) return cached.hooks;
+    if (cached && cached.mtimeMs === mtimeMs && cached.fileName === fileName) return cached.hooks;
     let hooks: HookConfig = {};
     try {
       const loaded = await loadProjectConfig(workspaceRoot);
@@ -71,7 +76,7 @@ export class HookService implements HookRunner {
     } catch {
       hooks = {};
     }
-    this.cache.set(workspaceRoot, { mtimeMs, hooks });
+    this.cache.set(workspaceRoot, { mtimeMs, fileName, hooks });
     return hooks;
   }
 

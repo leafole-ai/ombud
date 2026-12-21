@@ -29,8 +29,8 @@ type CliRun = (prompt: string | undefined, options: CliOptions) => Promise<numbe
 export function createProgram(version: string, run: CliRun): Command {
   const program = new Command();
   program
-    .name('diamind')
-    .description('Diamind — agente de programação da Leafole AI no terminal.')
+    .name('ombud')
+    .description('Ombud — Leafole AI Coding Agent no terminal.')
     .version(version)
     .argument('[prompt...]', 'Tarefa para o agente executar e sair (modo não interativo)')
     .option('--provider <nome-ou-id>', 'Provedor a usar nesta invocação (nome ou id)')
@@ -46,11 +46,11 @@ export function createProgram(version: string, run: CliRun): Command {
       'after',
       `
 Exemplos:
-  diamind                                  abre a sessão interativa
-  diamind --provider openrouter            sessão interativa com o provedor OpenRouter
-  diamind --model gpt-4.1-mini            sessão interativa com outro modelo
-  diamind "Analise este projeto"           executa a tarefa e sai
-  diamind --workspace meu-projeto "rode os testes"
+  ombud                                  abre a sessão interativa
+  ombud --provider openrouter            sessão interativa com o provedor OpenRouter
+  ombud --model gpt-4.1-mini            sessão interativa com outro modelo
+  ombud "Analise este projeto"           executa a tarefa e sai
+  ombud --workspace meu-projeto "rode os testes"
 
 Na sessão interativa, use /help para ver comandos como /provider add,
 /providers, /model, /sessions, /workspace e /tools.`,
@@ -69,7 +69,7 @@ function loadLocalEnv(): void {
     try {
       process.loadEnvFile(envPath);
     } catch (error) {
-      process.stderr.write(`[diamind] não foi possível carregar .env: ${(error as Error).message}\n`);
+      process.stderr.write(`[ombud] não foi possível carregar .env: ${(error as Error).message}\n`);
     }
   }
 }
@@ -100,7 +100,7 @@ async function runWithConfig(config: AppConfig, prompt: string | undefined, opti
       if (!found) {
         const available = providers.map((provider) => provider.name).join(', ') || 'nenhum';
         process.stderr.write(`Provedor não encontrado: ${options.provider}\nProvedores disponíveis: ${available}\n`);
-        process.stderr.write('Cadastre com `diamind` interativo e /provider add.\n');
+        process.stderr.write('Cadastre com `ombud` interativo e /provider add.\n');
         return 2;
       }
       providerIdOverride = found.id;

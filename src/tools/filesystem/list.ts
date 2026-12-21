@@ -63,7 +63,7 @@ export const filesystemListTool: ToolDefinition<typeof schema> = {
       });
 
       for (const entry of dirents) {
-        if (entry.name === '.diamind') continue;
+        if (entry.name === '.diamind' || entry.name === '.ombud') continue;
         const rel = current.rel ? `${current.rel}/${entry.name}` : entry.name;
         const abs = path.join(current.abs, entry.name);
 

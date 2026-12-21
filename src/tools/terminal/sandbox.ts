@@ -289,7 +289,7 @@ export class TerminalExecutor {
           mode: 'disabled',
           isolated: false,
           label: 'Terminal desativado',
-          description: 'terminal.execute está desativado por configuração (DIAMIND_TERMINAL_MODE=disabled).',
+          description: 'terminal.execute está desativado por configuração (OMBUD_TERMINAL_MODE=disabled).',
         };
         return;
       }
@@ -332,7 +332,7 @@ export class TerminalExecutor {
     if (status.mode === 'docker-unavailable') {
       throw new AppError(
         'SANDBOX_UNAVAILABLE',
-        'O modo Docker foi exigido (DIAMIND_TERMINAL_MODE=docker), mas o Docker não está disponível. Instale/ative o Docker ou altere o modo do terminal.',
+        'O modo Docker foi exigido (OMBUD_TERMINAL_MODE=docker), mas o Docker não está disponível. Instale/ative o Docker ou altere o modo do terminal.',
       );
     }
 
@@ -389,7 +389,7 @@ export class TerminalExecutor {
     const networkNote =
       this.config.dockerNetwork === 'none'
         ? undefined
-        : 'A rede do contêiner está habilitada (DIAMIND_DOCKER_NETWORK=bridge); o agente pode acessar a rede.';
+        : 'A rede do contêiner está habilitada (OMBUD_DOCKER_NETWORK=bridge); o agente pode acessar a rede.';
     return {
       mode: 'docker',
       isolated: true,
@@ -410,7 +410,7 @@ export class TerminalExecutor {
       description:
         'Allowlist de comandos, parser sem shell, bloqueio de caminhos absolutos/"..", comandos destrutivos bloqueados e ambiente sanitizado (sem variáveis sensíveis).',
       warning:
-        'Sem isolamento de kernel: scripts e ferramentas autorizadas rodam com as permissões do seu usuário. Para confinamento forte, use Docker (DIAMIND_TERMINAL_MODE=docker).',
+        'Sem isolamento de kernel: scripts e ferramentas autorizadas rodam com as permissões do seu usuário. Para confinamento forte, use Docker (OMBUD_TERMINAL_MODE=docker).',
     };
   }
 
@@ -420,7 +420,7 @@ export class TerminalExecutor {
       isolated: false,
       label: 'Docker indisponível',
       description: 'O terminal foi configurado para exigir Docker, mas o Docker não foi encontrado ou o daemon não está ativo.',
-      warning: 'Instale/ative o Docker ou use DIAMIND_TERMINAL_MODE=auto|host|disabled.',
+      warning: 'Instale/ative o Docker ou use OMBUD_TERMINAL_MODE=auto|host|disabled.',
     };
   }
 
@@ -440,7 +440,7 @@ export class TerminalExecutor {
     if (!docker) {
       throw new AppError('SANDBOX_UNAVAILABLE', 'O executável docker não foi encontrado no PATH.');
     }
-    const containerName = `diamind-${request.executionId.replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 20)}-${crypto.randomBytes(3).toString('hex')}`;
+    const containerName = `ombud-${request.executionId.replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 20)}-${crypto.randomBytes(3).toString('hex')}`;
     const dockerArgs = buildDockerRunArgs({
       containerName,
       image: this.config.dockerImage,
@@ -466,7 +466,7 @@ export class TerminalExecutor {
   }
 
   private async createHostEnvironment(workspaceRoot: string): Promise<NodeJS.ProcessEnv> {
-    const base = path.join(workspaceRoot, '.diamind');
+    const base = path.join(workspaceRoot, '.ombud');
     const home = path.join(base, 'home');
     const tmp = path.join(base, 'tmp');
     const cache = path.join(base, 'npm-cache');

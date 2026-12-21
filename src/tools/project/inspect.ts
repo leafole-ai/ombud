@@ -100,7 +100,7 @@ export const projectInspectTool: ToolDefinition<typeof schema> = {
     const root = ctx.fs.root;
     const rootDirents = await fsp.readdir(root, { withFileTypes: true });
     const rootEntries = rootDirents
-      .filter((entry) => entry.name !== '.diamind')
+      .filter((entry) => entry.name !== '.diamind' && entry.name !== '.ombud')
       .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
       .slice(0, 60)
       .map((entry) => ({
@@ -128,7 +128,7 @@ export const projectInspectTool: ToolDefinition<typeof schema> = {
           scanTruncated = true;
           return;
         }
-        if (entry.name === '.diamind' || entry.isSymbolicLink()) continue;
+        if (entry.name === '.diamind' || entry.name === '.ombud' || entry.isSymbolicLink()) continue;
         if (entry.isDirectory()) {
           if (IGNORED_DIRECTORY_NAMES.has(entry.name)) continue;
           if (depth < 6) await scan(path.join(dir, entry.name), depth + 1);

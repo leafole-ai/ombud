@@ -154,7 +154,7 @@ describe('phase 2: context, memory, skills', () => {
 
     assert.equal(slugifyTopic('../evil'), 'evil');
     await rememberInProject(demoRoot, { topic: '../evil', content: 'conteúdo seguro' });
-    await fs.stat(path.join(demoRoot, '.diamind', 'memory', 'evil.md'));
+    await fs.stat(path.join(demoRoot, '.ombud', 'memory', 'evil.md'));
 
     const removed = await clearMemory(demoRoot, 'architecture');
     assert.equal(removed.length, 1);

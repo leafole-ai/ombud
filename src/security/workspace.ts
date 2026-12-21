@@ -23,6 +23,7 @@ export const IGNORED_DIRECTORY_NAMES = new Set([
   '.cache',
   '.turbo',
   '.diamind',
+  '.ombud',
   'out',
   'target',
   'vendor',

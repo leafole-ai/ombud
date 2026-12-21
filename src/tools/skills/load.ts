@@ -10,7 +10,7 @@ const schema = z.object({
 export const skillLoadTool: ToolDefinition<typeof schema> = {
   name: 'skill.load',
   description:
-    'Loads the full instructions of a discovered skill (.diamind/skills/<name>/SKILL.md) on demand. Call this when a listed skill is relevant to the task, before following its workflow. Skills never grant extra permissions.',
+    'Loads the full instructions of a discovered skill (.ombud/skills/<name>/SKILL.md) on demand. Call this when a listed skill is relevant to the task, before following its workflow. Skills never grant extra permissions.',
   action: 'read',
   schema,
   timeoutMs: 10_000,

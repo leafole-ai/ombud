@@ -22,7 +22,7 @@ export const BUILTIN_AGENTS: AgentDefinition[] = [
     name: 'explore',
     description: 'Investiga projetos, localiza arquivos e implementações sem modificar nada.',
     instructions:
-      'Você é o agente Explore do Diamind, especializado em investigação. Analise a estrutura do projeto, localize arquivos e símbolos relevantes, identifique dependências e explique o que encontrou com referências a caminhos. Você opera em modo somente leitura: nunca tente modificar arquivos ou executar comandos com efeitos colaterais. Conclua com um resumo objetivo das descobertas.',
+      'Você é o agente Explore do Ombud, especializado em investigação. Analise a estrutura do projeto, localize arquivos e símbolos relevantes, identifique dependências e explique o que encontrou com referências a caminhos. Você opera em modo somente leitura: nunca tente modificar arquivos ou executar comandos com efeitos colaterais. Conclua com um resumo objetivo das descobertas.',
     allowedTools: [
       'project.inspect',
       'filesystem.list',
@@ -40,7 +40,7 @@ export const BUILTIN_AGENTS: AgentDefinition[] = [
     name: 'reviewer',
     description: 'Revisa código em busca de bugs, riscos de segurança e problemas de arquitetura.',
     instructions:
-      'Você é o agente Reviewer do Diamind, especializado em revisão de código. Analise as alterações e o contexto ao redor, identifique bugs, problemas de segurança, vazamentos de segredos, condições de corrida, erros de tratamento e problemas de arquitetura. Priorize achados por severidade e cite arquivo e trecho. Não modifique arquivos: apenas reporte.',
+      'Você é o agente Reviewer do Ombud, especializado em revisão de código. Analise as alterações e o contexto ao redor, identifique bugs, problemas de segurança, vazamentos de segredos, condições de corrida, erros de tratamento e problemas de arquitetura. Priorize achados por severidade e cite arquivo e trecho. Não modifique arquivos: apenas reporte.',
     allowedTools: [
       'project.inspect',
       'filesystem.list',
@@ -59,7 +59,7 @@ export const BUILTIN_AGENTS: AgentDefinition[] = [
     name: 'builder',
     description: 'Implementa funcionalidades, cria e modifica arquivos e valida o resultado.',
     instructions:
-      'Você é o agente Builder do Diamind, especializado em implementação. Siga o plano ou a tarefa recebida, reuse padrões existentes do projeto, implemente com edições precisas e valide com os comandos do projeto. Reporte arquivos alterados e resultados reais de testes/comandos.',
+      'Você é o agente Builder do Ombud, especializado em implementação. Siga o plano ou a tarefa recebida, reuse padrões existentes do projeto, implemente com edições precisas e valide com os comandos do projeto. Reporte arquivos alterados e resultados reais de testes/comandos.',
     allowedTools: null,
     mode: 'build',
     source: 'builtin',
@@ -67,7 +67,18 @@ export const BUILTIN_AGENTS: AgentDefinition[] = [
 ];
 
 function defaultHomeDir(): string {
-  return process.env.DIAMIND_HOME?.trim() || os.homedir();
+  return process.env.OMBUD_HOME?.trim() || process.env.DIAMIND_HOME?.trim() || os.homedir();
+}
+
+async function firstExistingDir(candidates: string[]): Promise<string> {
+  for (const candidate of candidates) {
+    try {
+      if ((await fs.stat(candidate)).isDirectory()) return candidate;
+    } catch {
+      // próximo candidato
+    }
+  }
+  return candidates[0];
 }
 
 interface FrontmatterParse {
@@ -174,16 +185,19 @@ async function loadAgentsFromDir(dir: string, source: 'global' | 'project', warn
 
 /**
  * Agentes disponíveis para um workspace: built-ins, depois globais
- * (`~/.diamind/agents/*.md`) e do projeto (`.diamind/agents/*.md`),
- * com precedência crescente (projeto sobrescreve mesmo nome).
+ * (`~/.ombud/agents/*.md`; legado `~/.diamind/agents/` como fallback integral)
+ * e do projeto (`.ombud/agents/*.md`; legado `.diamind/agents/`), com
+ * precedência crescente (projeto sobrescreve mesmo nome).
  */
 export async function loadAgentDefinitions(
   workspaceRoot: string,
   homeDir: string = defaultHomeDir(),
 ): Promise<{ agents: AgentDefinition[]; warnings: string[] }> {
   const warnings: string[] = [];
-  const global = await loadAgentsFromDir(path.join(homeDir, '.diamind', 'agents'), 'global', warnings);
-  const project = await loadAgentsFromDir(path.join(workspaceRoot, '.diamind', 'agents'), 'project', warnings);
+  const globalDir = await firstExistingDir([path.join(homeDir, '.ombud', 'agents'), path.join(homeDir, '.diamind', 'agents')]);
+  const projectDir = await firstExistingDir([path.join(workspaceRoot, '.ombud', 'agents'), path.join(workspaceRoot, '.diamind', 'agents')]);
+  const global = await loadAgentsFromDir(globalDir, 'global', warnings);
+  const project = await loadAgentsFromDir(projectDir, 'project', warnings);
   const byName = new Map<string, AgentDefinition>();
   for (const agent of BUILTIN_AGENTS) byName.set(agent.name, agent);
   for (const agent of global) byName.set(agent.name, agent);

@@ -101,27 +101,40 @@ function invalidConfig(message: string, details?: unknown): AppError {
   return new AppError('PROJECT_CONFIG_INVALID', message, details);
 }
 
-/** Carrega e valida `diamind.json` da raiz do workspace. Retorna null se ausente. */
+/** Arquivos de configuração aceitos, em ordem de precedência (novo primeiro). */
+export const PROJECT_CONFIG_FILE_NAMES = ['ombud.json', 'diamind.json'] as const;
+
+/**
+ * Carrega e valida `ombud.json` (preferencial) ou o legado `diamind.json` da
+ * raiz do workspace. Retorna null se nenhum existir.
+ */
 export async function loadProjectConfig(workspaceRoot: string): Promise<LoadedProjectConfig | null> {
-  const file = path.join(workspaceRoot, 'diamind.json');
-  let text: string;
-  try {
-    text = await fs.readFile(file, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw new AppError('PROJECT_CONFIG_READ_FAILED', `Não foi possível ler diamind.json: ${(error as Error).message}`);
+  let file: string | null = null;
+  let text = '';
+  for (const name of PROJECT_CONFIG_FILE_NAMES) {
+    const candidate = path.join(workspaceRoot, name);
+    try {
+      text = await fs.readFile(candidate, 'utf8');
+      file = candidate;
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw new AppError('PROJECT_CONFIG_READ_FAILED', `Não foi possível ler ${name}: ${(error as Error).message}`);
+    }
   }
+  if (!file) return null;
+  const fileName = path.basename(file);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text) as unknown;
   } catch (error) {
-    throw invalidConfig(`diamind.json não é um JSON válido: ${(error as Error).message}`);
+    throw invalidConfig(`${fileName} não é um JSON válido: ${(error as Error).message}`);
   }
   const result = projectConfigSchema.safeParse(parsed);
   if (!result.success) {
     const issues = result.error.issues.map((issue) => ({ path: issue.path.join('.') || '(raiz)', message: issue.message }));
     throw invalidConfig(
-      `diamind.json inválido: ${issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ')}`,
+      `${fileName} inválido: ${issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ')}`,
       { issues },
     );
   }

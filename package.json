@@ -1,10 +1,11 @@
 {
-  "name": "diamind",
+  "name": "ombud",
   "version": "0.1.0",
   "private": true,
-  "description": "Project: Diamind — agente de programação CLI da Leafole AI (Leafole Labs).",
+  "description": "Ombud — Leafole AI Coding Agent (CLI).",
   "type": "module",
   "bin": {
+    "ombud": "dist/index.js",
     "diamind": "dist/index.js"
   },
   "files": [
@@ -28,6 +29,8 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "postject": "^1.0.0-alpha.6",
     "tsx": "^4.19.0",
     "typescript": "^5.9.0"
   }

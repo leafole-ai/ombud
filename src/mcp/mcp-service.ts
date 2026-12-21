@@ -181,7 +181,7 @@ class McpStdioClient {
       {
         protocolVersion: '2024-11-05',
         capabilities: {},
-        clientInfo: { name: 'Diamind', version: '0.1.0' },
+        clientInfo: { name: 'Ombud', version: '0.1.0' },
       },
       REQUEST_TIMEOUT_MS,
     );
@@ -242,7 +242,7 @@ export function normalizeMcpCallResult(result: unknown): Record<string, unknown>
 export function createMcpToolDefinition(service: McpService, serverName: string, tool: McpToolDef): ToolDefinition {
   return {
     name: mcpToolName(serverName, tool.name),
-    description: `Ferramenta MCP do servidor "${serverName}": ${tool.description ?? tool.name} (sujeita às permissões do Diamind).`,
+    description: `Ferramenta MCP do servidor "${serverName}": ${tool.description ?? tool.name} (sujeita às permissões do Ombud).`,
     action: 'execute',
     schema: z.object({}).catchall(z.unknown()),
     timeoutMs: 70_000,
@@ -261,7 +261,7 @@ export function createMcpToolDefinition(service: McpService, serverName: string,
 /**
  * Servidores MCP cadastrados pelo usuário (persistidos cifrados? não — apenas
  * comandos/args em settings local; nenhum segredo de provedor é envolvido).
- * Servidores declarados em `diamind.json` de projeto NÃO são iniciados
+ * Servidores declarados em `ombud.json` de projeto (legado: `diamind.json`) NÃO são iniciados
  * automaticamente: a CLI exige confirmação explícita do usuário.
  */
 export class McpService {

@@ -17,8 +17,29 @@ export interface MemorySearchMatch {
   preview: string;
 }
 
+/** Diretório de escrita da memória (novo padrão Ombud). */
 function memoryDir(workspaceRoot: string): string {
-  return path.join(workspaceRoot, '.diamind', 'memory');
+  return path.join(workspaceRoot, '.ombud', 'memory');
+}
+
+/**
+ * Diretório efetivo de leitura: `.ombud/memory` se existir; caso contrário o
+ * legado `.diamind/memory` (instalações Diamind), sem misturar os dois.
+ */
+async function effectiveMemoryDir(workspaceRoot: string): Promise<string> {
+  const current = memoryDir(workspaceRoot);
+  try {
+    if ((await fs.stat(current)).isDirectory()) return current;
+  } catch {
+    // verifica o legado
+  }
+  const legacy = path.join(workspaceRoot, '.diamind', 'memory');
+  try {
+    if ((await fs.stat(legacy)).isDirectory()) return legacy;
+  } catch {
+    // usa o novo (será criado ao gravar)
+  }
+  return current;
 }
 
 /** Normaliza um tópico para nome de arquivo seguro (sem travessia). */
@@ -54,7 +75,7 @@ function summarize(content: string): string {
 }
 
 export async function listMemoryTopics(workspaceRoot: string): Promise<MemoryTopic[]> {
-  const dir = memoryDir(workspaceRoot);
+  const dir = await effectiveMemoryDir(workspaceRoot);
   let entries: import('node:fs').Dirent[];
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
@@ -84,7 +105,7 @@ export async function listMemoryTopics(workspaceRoot: string): Promise<MemoryTop
 }
 
 export async function readMemoryTopic(workspaceRoot: string, topic: string): Promise<string | null> {
-  const file = path.join(memoryDir(workspaceRoot), `${slugifyTopic(topic)}.md`);
+  const file = path.join(await effectiveMemoryDir(workspaceRoot), `${slugifyTopic(topic)}.md`);
   return readTopicFile(file);
 }
 
@@ -107,9 +128,11 @@ export async function searchMemory(workspaceRoot: string, query: string, maxResu
 }
 
 /**
- * Registra uma informação durável na memória do projeto (`.diamind/memory/`).
- * Deduplica por conteúdo normalizado dentro do tópico. Retorna `added: false`
- * quando a informação já estava presente.
+ * Registra uma informação durável na memória do projeto (`.ombud/memory/`).
+ * Deduplica por conteúdo normalizado dentro do tópico. Se ainda só existir
+ * memória legada (`.diamind/memory/`), o tópico é copiado para o novo
+ * diretório antes de anexar (migração não destrutiva; o legado permanece).
+ * Retorna `added: false` quando a informação já estava presente.
  */
 export async function rememberInProject(
   workspaceRoot: string,
@@ -117,9 +140,19 @@ export async function rememberInProject(
 ): Promise<{ topic: string; path: string; added: boolean }> {
   const topic = slugifyTopic(input.topic);
   const dir = memoryDir(workspaceRoot);
-  await fs.mkdir(dir, { recursive: true });
   const file = path.join(dir, `${topic}.md`);
-  const existing = (await readTopicFile(file)) ?? '';
+  let existing = await readTopicFile(file);
+  if (existing === null) {
+    // Antes de criar o diretório novo: a leitura efetiva pode cair no legado.
+    const legacyContent = await readMemoryTopic(workspaceRoot, topic);
+    if (legacyContent) {
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(file, legacyContent, 'utf8');
+      existing = legacyContent;
+    }
+  }
+  await fs.mkdir(dir, { recursive: true });
+  existing = existing ?? '';
   const normalizedNew = normalizeForDedupe(input.content);
   if (normalizedNew && normalizeForDedupe(existing).includes(normalizedNew)) {
     return { topic, path: file, added: false };
@@ -134,7 +167,7 @@ export async function rememberInProject(
 }
 
 export async function clearMemory(workspaceRoot: string, topic?: string): Promise<string[]> {
-  const dir = memoryDir(workspaceRoot);
+  const dir = await effectiveMemoryDir(workspaceRoot);
   const removed: string[] = [];
   if (topic) {
     const file = path.join(dir, `${slugifyTopic(topic)}.md`);

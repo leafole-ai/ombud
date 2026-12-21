@@ -66,7 +66,7 @@ export async function createDiamindApp(options: { config: AppConfig; logger?: Ag
     const settings = new SettingsStore(db);
     const runStore = new RunStore(db);
     const interrupted = runStore.markInterruptedRuns();
-    if (interrupted > 0) logger.warn(`[diamind] ${interrupted} execução(ões) interrompida(s) no encerramento anterior foram marcadas como canceladas.`);
+    if (interrupted > 0) logger.warn(`[ombud] ${interrupted} execução(ões) interrompida(s) no encerramento anterior foram marcadas como canceladas.`);
 
     const commandPolicy = new CommandPolicy(config.allowedCommands);
     const terminal = new TerminalExecutor(config, commandPolicy);

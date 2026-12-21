@@ -155,7 +155,7 @@ describe('cli program', () => {
     assert.match(help, /--version/);
     assert.match(help, /--print/);
     assert.match(help, /--output-format/);
-    assert.match(help, /Usage: diamind/);
+    assert.match(help, /Usage: ombud/);
   });
 
   it('parses -p/--print with output format and --yes', async () => {

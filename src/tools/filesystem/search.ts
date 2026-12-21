@@ -38,7 +38,7 @@ async function* walkFiles(startAbs: string, startRel: string, signal: AbortSigna
     }
     dirents.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of dirents) {
-      if (entry.name === '.diamind') continue;
+      if (entry.name === '.diamind' || entry.name === '.ombud') continue;
       const abs = path.join(current.abs, entry.name);
       const rel = current.rel ? `${current.rel}/${entry.name}` : entry.name;
       if (entry.isSymbolicLink()) continue; // nunca segue symlinks
