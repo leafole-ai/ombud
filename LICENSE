@@ -1,0 +1,61 @@
+Leafense License V1
+
+SH (Software Holder): Leafole AI, Leafole Labs
+
+Resumo (Português): A Leafense V1 permite o uso, estudo, modificação, hospedagem e redistribuição do software para fins não comerciais. Pessoas físicas e jurídicas podem hospedar instâncias oficiais ou modificadas do projeto, desde que respeitem as restrições desta licença. O uso comercial depende de autorização prévia da SH. O uso militar é permitido, desde que respeite as restrições de direitos humanos e a legislação aplicável. Forks e versões derivadas distribuídos publicamente devem disponibilizar seu código-fonte e preservar as condições desta licença. É obrigatória a atribuição aos autores originais e à SH. A SH pode modificar ou substituir esta licença sem aviso prévio. Na versão atual do Software, as alterações entram em vigor imediatamente; nas versões anteriores, entram em vigor três dias corridos após a alteração na versão atual, conforme a Seção 6.
+
+Permission is hereby granted to any natural or legal person obtaining a copy of this Software and its associated documentation to use, study, copy, modify, host, operate, and redistribute the Software, subject to the following terms:
+
+1. Non-Commercial Use
+
+Commercial use, sale, monetization, or commercial exploitation of the Software, its modified versions, or services based on it is prohibited without prior written authorization from the SH.
+
+Personal, educational, academic, research, community, and other non-commercial uses are permitted.
+
+2. Human Rights
+
+The Software may not be used to directly facilitate or enable violations of internationally recognized human rights.
+
+This restriction applies to official instances, modified instances, forks, derivative works, and services based on the Software.
+
+3. Military Use
+
+Military use is permitted, provided it complies with Section 2 and applicable law.
+
+4. Hosting, Copyleft and Redistribution
+
+Any natural or legal person may host, operate, and maintain official or modified versions of the Software, including publicly accessible instances, provided that such activity complies with this License.
+
+Publicly distributed modifications, forks, and derivative works must:
+
+- Include their complete corresponding source code.
+- Remain under this License or a compatible license preserving all its restrictions.
+- Not impose additional restrictions that remove the rights granted herein.
+- Preserve the required attribution notices.
+
+Hosting or operating an instance does not, by itself, constitute commercial use. However, monetization or commercial exploitation remains subject to Section 1.
+
+5. Attribution
+
+Attribution to the original authors and SH is required when redistributing, publishing, or publicly hosting the Software or derivative works.
+
+Such attribution does not imply endorsement, partnership, or official affiliation with the SH.
+
+6. License Integrity and Amendments
+
+Only the SH or an expressly authorized successor may modify, update, or replace this License.
+
+The SH may make such changes at any time, without prior notice, consent, or notification to existing users, distributors, or operators. Changes must be published through official software channels.
+
+Any new or modified version of this License shall become effective:
+
+- For the current official version of the Software: immediately upon the publication or implementation of the new License version.
+- For previously distributed versions of the Software: three (3) calendar days after the new License version is published or implemented in the current official version.
+
+Upon becoming effective, the new terms shall apply to the respective copies of the Software, to the extent permitted by applicable law.
+
+No recipient, distributor, or third party may independently modify or replace this License while representing the modified terms as an official Leafense License.
+
+7. Disclaimer
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, OR NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE.
